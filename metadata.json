@@ -1,0 +1,5 @@
+{
+  "name": "Copy Text from Image",
+  "description": "Fast, private in-browser OCR workbench to extract, clean, and copy text from images across multiple languages.",
+  "requestFramePermissions": []
+}
