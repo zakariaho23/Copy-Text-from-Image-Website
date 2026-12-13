@@ -189,7 +189,7 @@ export function CropOverlay({ crop, onChange, disabled = false }: CropOverlayPro
             onPointerCancel={endDrag}
             className={`absolute flex h-8 w-8 items-center justify-center touch-none ${posClass} ${cursorClass}`}
           >
-            <span className="h-3.5 w-3.5 rounded-sm border-2 border-blue-600 bg-white shadow-sm" />
+            <span className="h-3.5 w-3.5 rounded-sm border-2 border-brand bg-white shadow-sm" />
           </div>
         ))}
 
@@ -208,7 +208,7 @@ export function CropOverlay({ crop, onChange, disabled = false }: CropOverlayPro
             className={`absolute flex h-8 w-8 items-center justify-center touch-none ${posClass} ${cursorClass}`}
           >
             <span
-              className={`rounded-full border border-blue-600 bg-white shadow-sm ${pillClass}`}
+              className={`rounded-full border border-brand bg-white shadow-sm ${pillClass}`}
             />
           </div>
         ))}

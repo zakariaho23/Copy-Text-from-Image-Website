@@ -126,14 +126,15 @@ export function ImageWorkspace({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-75 flex-col rounded-xl border bg-white transition-colors duration-150 sm:min-h-105 lg:min-h-150 ${
-        isDragging ? 'border-blue-500 bg-blue-50/30' : 'border-slate-200'
+      className={`flex min-h-75 flex-col overflow-hidden rounded-2xl border bg-white shadow-xs transition-colors duration-150 sm:min-h-105 lg:min-h-150 ${
+        isDragging ? 'border-brand-bright bg-orange-50/30 ring-2 ring-orange-200' : 'border-slate-200'
       }`}
     >
       {/* Pane Header */}
-      <div className="flex h-12 items-center justify-between gap-4 border-b border-slate-200 px-4">
+      <div className="flex h-12 items-center justify-between gap-4 border-b border-slate-200 bg-slate-50/70 px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <h2 className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0">
+          <span className="h-2 w-2 rounded-full bg-brand-bright shrink-0" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-navy whitespace-nowrap shrink-0">
             Source Image
           </h2>
           {image && (
@@ -187,23 +188,23 @@ export function ImageWorkspace({
           <button
             type="button"
             onClick={onTriggerUpload}
-            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-5 py-8 transition-colors duration-150 sm:px-6 sm:py-12 ${
+            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-8 transition-colors duration-150 sm:px-6 sm:py-12 ${
               isDragging
-                ? 'border-blue-500 bg-blue-50/60'
-                : 'border-slate-300 bg-canvas hover:border-blue-400 hover:bg-blue-50/20'
+                ? 'border-brand-bright bg-orange-50/70'
+                : 'border-slate-300 bg-canvas hover:border-brand-bright hover:bg-orange-50/30'
             }`}
           >
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600 sm:mb-4">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-slate-200 bg-white text-navy-muted shadow-2xs transition-colors duration-150 group-hover:border-orange-200 group-hover:bg-orange-50 group-hover:text-brand sm:mb-4">
               <ImagePlus className="h-5 w-5" aria-hidden="true" />
             </div>
-            <p className="font-display text-sm font-semibold text-slate-900 sm:text-base">
+            <p className="font-display text-sm font-semibold text-navy sm:text-base">
               {isDragging ? 'Drop image to load' : 'Tap to choose an image or drop it here'}
             </p>
-            <p className="mt-1.5 text-xs text-slate-600 sm:text-sm">
+            <p className="mt-1.5 text-xs text-navy-muted sm:text-sm">
               <span className="sm:hidden">Supports photos, screenshots, and gallery images</span>
               <span className="hidden sm:inline">
                 You can also paste a screenshot anywhere with{' '}
-                <kbd className="font-mono text-xs font-medium text-slate-800">Ctrl+V</kbd>
+                <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-navy">Ctrl+V</kbd>
               </span>
             </p>
             <p className="mt-4 font-mono text-[11px] text-slate-500 tabular-nums sm:mt-5 sm:text-xs">
@@ -243,8 +244,8 @@ export function ImageWorkspace({
             </div>
 
             {isDragging && (
-              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-white/90">
-                <span className="font-display text-sm font-semibold text-blue-700">
+              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-bright bg-white/90">
+                <span className="font-display text-sm font-semibold text-brand">
                   Drop to replace current image
                 </span>
               </div>
@@ -261,8 +262,8 @@ export function ImageWorkspace({
 
           {/* Pre-OCR Controls */}
           {isCropping ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-blue-50/40 px-3 py-2.5 sm:px-4">
-              <span className="text-xs font-medium text-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-orange-200 bg-orange-50/70 px-3 py-2.5 sm:px-4">
+              <span className="text-xs font-medium text-navy">
                 Drag box or handles to select text region
               </span>
               <div className="flex items-center gap-2 ml-auto">
@@ -270,7 +271,7 @@ export function ImageWorkspace({
                   type="button"
                   onClick={onResetCrop}
                   disabled={isBusy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
                 >
                   <X className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                   <span>Reset</span>
@@ -279,7 +280,7 @@ export function ImageWorkspace({
                   type="button"
                   onClick={onFinishCrop}
                   disabled={isBusy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors duration-150 hover:bg-blue-700 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-medium text-white shadow-2xs transition-colors duration-150 hover:bg-brand-bright disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Apply Crop</span>
@@ -287,14 +288,14 @@ export function ImageWorkspace({
               </div>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2.5 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/40 px-3 py-2.5 sm:px-4">
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={onRotateLeft}
                   disabled={isBusy}
                   title="Rotate 90° counter-clockwise"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                   <span className="hidden sm:inline">Rotate L</span>
@@ -304,7 +305,7 @@ export function ImageWorkspace({
                   onClick={onRotateRight}
                   disabled={isBusy}
                   title="Rotate 90° clockwise"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
                 >
                   <RotateCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                   <span className="hidden sm:inline">Rotate R</span>
@@ -328,8 +329,8 @@ export function ImageWorkspace({
                     title={hasCrop ? 'Edit crop region' : 'Crop image region before OCR'}
                     className={`inline-flex h-9 items-center gap-1.5 border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
                       hasCrop
-                        ? 'rounded-l-md border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100/70'
-                        : 'rounded-md border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'rounded-l-lg border-orange-200 bg-orange-50 text-brand hover:bg-orange-100/70'
+                        : 'rounded-lg border-slate-200 bg-white text-navy-muted hover:border-slate-300 hover:bg-slate-50 hover:text-navy'
                     }`}
                   >
                     <Crop className="h-3.5 w-3.5" aria-hidden="true" />
@@ -342,7 +343,7 @@ export function ImageWorkspace({
                       disabled={isBusy}
                       aria-label="Clear crop region"
                       title="Reset crop to full image"
-                      className="inline-flex h-9 w-8 items-center justify-center rounded-r-md border border-l-0 border-blue-200 bg-blue-50 text-blue-600 transition-colors duration-150 hover:bg-blue-100 hover:text-blue-800 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:w-7"
+                      className="inline-flex h-9 w-8 items-center justify-center rounded-r-lg border border-l-0 border-orange-200 bg-orange-50 text-brand transition-colors duration-150 hover:bg-orange-100 hover:text-orange-800 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:w-7"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -356,10 +357,10 @@ export function ImageWorkspace({
                   onClick={onToggleContrast}
                   disabled={isBusy}
                   title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
                     enhanceContrast
-                      ? 'border-blue-200 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-orange-200 bg-orange-50 text-brand'
+                      : 'border-slate-200 bg-white text-navy-muted hover:border-slate-300 hover:bg-slate-50 hover:text-navy'
                   }`}
                 >
                   <Contrast className="h-3.5 w-3.5" aria-hidden="true" />

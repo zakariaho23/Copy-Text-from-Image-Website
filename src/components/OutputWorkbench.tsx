@@ -80,14 +80,14 @@ export function OutputWorkbench({
   return (
     <section
       aria-label="Extracted text"
-      className="flex min-h-85 flex-col rounded-xl border border-slate-200 bg-white sm:min-h-105 lg:min-h-150"
+      className="flex min-h-85 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs sm:min-h-105 lg:min-h-150"
     >
       {/* Top Action & Language Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3 py-2.5 sm:gap-3 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/70 px-3 py-2.5 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <label
             htmlFor="ocr-language-select"
-            className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0"
+            className="text-sm font-semibold text-navy whitespace-nowrap shrink-0"
           >
             Language
           </label>
@@ -96,7 +96,7 @@ export function OutputWorkbench({
             value={language}
             onChange={(event) => onLanguageChange(event.target.value)}
             disabled={isRunning}
-            className="h-9 max-w-41.25 truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
+            className="h-9 max-w-41.25 truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-navy transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
           >
             <optgroup label="Featured Languages">
               {primaryLanguages.map((item) => (
@@ -132,7 +132,7 @@ export function OutputWorkbench({
               disabled={!hasImage}
               className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors duration-150 active:scale-[0.99] whitespace-nowrap shrink-0 ${
                 hasImage
-                  ? 'bg-blue-600 text-white hover:bg-blue-700'
+                  ? 'bg-brand text-white shadow-xs hover:bg-brand-bright'
                   : 'cursor-not-allowed bg-slate-200 text-slate-500'
               }`}
             >
@@ -148,20 +148,20 @@ export function OutputWorkbench({
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-slate-200 bg-canvas px-4 py-3"
+          className="border-b border-orange-200/70 bg-orange-50/50 px-4 py-3"
         >
           <div className="mb-2 flex items-center justify-between gap-4 text-xs">
-            <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" aria-hidden="true" />
+            <span className="inline-flex items-center gap-2 font-medium text-navy">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" aria-hidden="true" />
               <span>{progress.stageLabel}…</span>
             </span>
-            <span className="font-mono font-medium text-slate-600 tabular-nums">
+            <span className="font-mono font-medium text-brand tabular-nums">
               {progress.percent}%
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-orange-100">
             <div
-              className="h-full origin-left rounded-full bg-blue-600 transition-transform duration-200 ease-out"
+              className="h-full origin-left rounded-full bg-brand-bright transition-transform duration-200 ease-out"
               style={{ transform: `scaleX(${Math.max(0.04, progress.percent / 100)})` }}
             />
           </div>
@@ -333,10 +333,10 @@ export function OutputWorkbench({
             type="button"
             onClick={onCopy}
             disabled={!hasText || isRunning}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 ${
               copyState === 'copied'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50'
+                : 'border-navy bg-navy text-white hover:bg-navy-muted'
             }`}
           >
             {copyState === 'copied' ? (
@@ -346,7 +346,7 @@ export function OutputWorkbench({
               </>
             ) : (
               <>
-                <Copy className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+                <Copy className="h-3.5 w-3.5 text-brand-bright" aria-hidden="true" />
                 <span>Copy Text</span>
               </>
             )}

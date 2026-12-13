@@ -142,7 +142,7 @@ export function HistoryDrawer({
                         onRestore(entry);
                         onClose();
                       }}
-                      className="text-xs font-medium text-blue-600 transition-colors hover:text-blue-700"
+                      className="text-xs font-medium text-brand transition-colors hover:text-brand-bright"
                     >
                       Open in Editor
                     </button>

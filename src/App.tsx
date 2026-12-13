@@ -27,6 +27,7 @@ import { ImageWorkspace } from './components/ImageWorkspace';
 import { OutputWorkbench } from './components/OutputWorkbench';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ShortcutModal } from './components/ShortcutModal';
+import { Footer } from './components/Footer';
 
 const IDLE_PROGRESS: ExtractionProgress = {
   status: 'idle',
@@ -387,13 +388,27 @@ export function App() {
       />
 
       <main className="mx-auto flex w-full max-w-340 flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
-        <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-            Extract editable text from any image
-          </h1>
-          <p className="text-xs text-slate-500">
-            Runs locally in your browser · Images never leave your device
-          </p>
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <img
+              src="/logo-icon.png"
+              alt="CopyText icon"
+              className="h-10 w-10 rounded-xl shadow-xs shrink-0 sm:h-11 sm:w-11"
+            />
+            <div>
+              <h1 className="font-display text-lg font-bold tracking-tight text-navy sm:text-2xl">
+                Extract editable text from any image
+              </h1>
+              <p className="text-xs text-navy-muted sm:text-sm">
+                Upload, drop, paste, or crop — instant multi-language OCR.
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-brand shrink-0">
+            <span className="h-1.5 w-1.5 rounded-full bg-brand-bright" aria-hidden="true" />
+            <span>Private · Runs locally in your browser</span>
+          </span>
         </div>
 
         <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-2 lg:items-stretch">
@@ -444,6 +459,11 @@ export function App() {
           />
         </div>
       </main>
+
+      <Footer
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
 
       <HistoryDrawer
         isOpen={historyOpen}
