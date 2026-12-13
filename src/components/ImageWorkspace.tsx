@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
+  Check,
   Contrast,
+  Crop,
   ImagePlus,
   Maximize2,
   Minimize2,
@@ -9,14 +11,19 @@ import {
   RotateCw,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import type { LoadedImage, RotationDegrees } from '../types/ocr';
+import type { CropRegion, LoadedImage, RotationDegrees } from '../types/ocr';
 import { formatBytes } from '../services/textUtils';
+import { isEffectiveCrop, renderPreviewObjectUrl } from '../services/imageProcessor';
+import { CropOverlay } from './CropOverlay';
 
 interface ImageWorkspaceProps {
   image: LoadedImage | null;
   rotation: RotationDegrees;
   enhanceContrast: boolean;
+  crop: CropRegion | null;
+  isCropping: boolean;
   isBusy: boolean;
   onSelectFile: (file: File) => void;
   onTriggerUpload: () => void;
@@ -24,12 +31,18 @@ interface ImageWorkspaceProps {
   onRotateLeft: () => void;
   onRotateRight: () => void;
   onToggleContrast: () => void;
+  onStartCrop: () => void;
+  onCropChange: (next: CropRegion) => void;
+  onFinishCrop: () => void;
+  onResetCrop: () => void;
 }
 
 export function ImageWorkspace({
   image,
   rotation,
   enhanceContrast,
+  crop,
+  isCropping,
   isBusy,
   onSelectFile,
   onTriggerUpload,
@@ -37,9 +50,48 @@ export function ImageWorkspace({
   onRotateLeft,
   onRotateRight,
   onToggleContrast,
+  onStartCrop,
+  onCropChange,
+  onFinishCrop,
+  onResetCrop,
 }: ImageWorkspaceProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    if (!image) {
+      setPreviewUrl(null);
+      return;
+    }
+
+    const activeCrop = isCropping ? null : crop;
+    if (rotation === 0 && !isEffectiveCrop(activeCrop)) {
+      setPreviewUrl(null);
+      return;
+    }
+
+    void renderPreviewObjectUrl(image, rotation, activeCrop).then((url) => {
+      if (!active) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      createdUrl = url;
+      setPreviewUrl(url);
+    });
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [crop, image, isCropping, rotation]);
+
+  const hasCrop = isEffectiveCrop(crop);
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -66,7 +118,7 @@ export function ImageWorkspace({
     }
   };
 
-  const isQuarterTurn = rotation === 90 || rotation === 270;
+  const displayUrl = previewUrl ?? image?.objectUrl ?? '';
 
   return (
     <section
@@ -74,7 +126,7 @@ export function ImageWorkspace({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-[420px] flex-col rounded-xl border bg-white transition-colors duration-150 lg:min-h-[600px] ${
+      className={`flex min-h-[300px] flex-col rounded-xl border bg-white transition-colors duration-150 sm:min-h-[420px] lg:min-h-[600px] ${
         isDragging ? 'border-blue-500 bg-blue-50/30' : 'border-slate-200'
       }`}
     >
@@ -131,27 +183,30 @@ export function ImageWorkspace({
 
       {/* Main Canvas Area */}
       {!image ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center p-4 text-center sm:p-8">
           <button
             type="button"
             onClick={onTriggerUpload}
-            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 transition-colors duration-150 ${
+            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-5 py-8 transition-colors duration-150 sm:px-6 sm:py-12 ${
               isDragging
                 ? 'border-blue-500 bg-blue-50/60'
                 : 'border-slate-300 bg-[#F8F9FB] hover:border-blue-400 hover:bg-blue-50/20'
             }`}
           >
-            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600 sm:mb-4">
               <ImagePlus className="h-5 w-5" aria-hidden="true" />
             </div>
-            <p className="font-display text-base font-semibold text-slate-900">
-              {isDragging ? 'Drop image to load' : 'Drop an image or click to browse'}
+            <p className="font-display text-sm font-semibold text-slate-900 sm:text-base">
+              {isDragging ? 'Drop image to load' : 'Tap to choose an image or drop it here'}
             </p>
-            <p className="mt-1.5 text-sm text-slate-600">
-              You can also paste a screenshot anywhere with{' '}
-              <kbd className="font-mono text-xs font-medium text-slate-800">Ctrl+V</kbd>
+            <p className="mt-1.5 text-xs text-slate-600 sm:text-sm">
+              <span className="sm:hidden">Supports photos, screenshots, and gallery images</span>
+              <span className="hidden sm:inline">
+                You can also paste a screenshot anywhere with{' '}
+                <kbd className="font-mono text-xs font-medium text-slate-800">Ctrl+V</kbd>
+              </span>
             </p>
-            <p className="mt-5 font-mono text-xs text-slate-500 tabular-nums">
+            <p className="mt-4 font-mono text-[11px] text-slate-500 tabular-nums sm:mt-5 sm:text-xs">
               PNG · JPG · WebP · BMP · GIF · Max 25 MB
             </p>
           </button>
@@ -159,25 +214,33 @@ export function ImageWorkspace({
       ) : (
         <>
           <div
-            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/75 p-4 sm:p-6 ${
-              zoomed ? 'overflow-auto' : 'overflow-hidden'
+            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/75 p-3 sm:p-6 ${
+              zoomed && !isCropping ? 'overflow-auto' : 'overflow-hidden'
             }`}
           >
-            <img
-              src={image.objectUrl}
-              alt={`Uploaded source: ${image.name}`}
-              className={`rounded border border-slate-200/80 bg-white transition-transform duration-200 ease-out ${
-                zoomed
-                  ? 'max-w-none'
-                  : isQuarterTurn
-                    ? 'max-h-[380px] max-w-[380px] object-contain sm:max-h-[440px] sm:max-w-[440px]'
-                    : 'max-h-[460px] max-w-full object-contain'
-              }`}
-              style={{
-                transform: `rotate(${rotation}deg)`,
-                filter: enhanceContrast ? 'grayscale(100%) contrast(1.28)' : 'none',
-              }}
-            />
+            <div className="relative inline-block max-w-full">
+              <img
+                src={displayUrl}
+                alt={`Uploaded source: ${image.name}`}
+                draggable={false}
+                className={`block rounded border border-slate-200/80 bg-white select-none ${
+                  zoomed && !isCropping
+                    ? 'max-w-none'
+                    : 'max-h-[340px] max-w-full object-contain sm:max-h-[460px]'
+                }`}
+                style={{
+                  filter: enhanceContrast ? 'grayscale(100%) contrast(1.28)' : 'none',
+                }}
+              />
+
+              {isCropping && crop && (
+                <CropOverlay
+                  crop={crop}
+                  onChange={onCropChange}
+                  disabled={isBusy}
+                />
+              )}
+            </div>
 
             {isDragging && (
               <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-white/90">
@@ -197,68 +260,129 @@ export function ImageWorkspace({
           </div>
 
           {/* Pre-OCR Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2.5">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={onRotateLeft}
-                disabled={isBusy}
-                title="Rotate 90° counter-clockwise"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <span>Rotate L</span>
-              </button>
-              <button
-                type="button"
-                onClick={onRotateRight}
-                disabled={isBusy}
-                title="Rotate 90° clockwise"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0"
-              >
-                <RotateCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <span>Rotate R</span>
-              </button>
-              {rotation !== 0 && (
-                <span className="pl-1 font-mono text-xs text-slate-500 tabular-nums">
-                  {rotation}°
-                </span>
-              )}
+          {isCropping ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-blue-50/40 px-3 py-2.5 sm:px-4">
+              <span className="text-xs font-medium text-slate-700">
+                Drag box or handles to select text region
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onResetCrop}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
+                >
+                  <X className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onFinishCrop}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors duration-150 hover:bg-blue-700 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Apply Crop</span>
+                </button>
+              </div>
             </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enhanceContrast}
-                onClick={onToggleContrast}
-                disabled={isBusy}
-                title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
-                  enhanceContrast
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Enhance Contrast</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setZoomed((prev) => !prev)}
-                aria-label={zoomed ? 'Fit image to frame' : 'Inspect image at full size'}
-                title={zoomed ? 'Fit to frame' : 'Inspect full size'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900"
-              >
-                {zoomed ? (
-                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2.5 sm:px-4">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onRotateLeft}
+                  disabled={isBusy}
+                  title="Rotate 90° counter-clockwise"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span className="hidden sm:inline">Rotate L</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRotateRight}
+                  disabled={isBusy}
+                  title="Rotate 90° clockwise"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
+                >
+                  <RotateCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span className="hidden sm:inline">Rotate R</span>
+                </button>
+                {rotation !== 0 && (
+                  <span className="pl-0.5 font-mono text-xs text-slate-500 tabular-nums">
+                    {rotation}°
+                  </span>
                 )}
-              </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoomed(false);
+                      onStartCrop();
+                    }}
+                    disabled={isBusy}
+                    title={hasCrop ? 'Edit crop region' : 'Crop image region before OCR'}
+                    className={`inline-flex h-9 items-center gap-1.5 border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
+                      hasCrop
+                        ? 'rounded-l-md border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100/70'
+                        : 'rounded-md border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Crop className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{hasCrop ? 'Edit Crop' : 'Crop'}</span>
+                  </button>
+                  {hasCrop && (
+                    <button
+                      type="button"
+                      onClick={onResetCrop}
+                      disabled={isBusy}
+                      aria-label="Clear crop region"
+                      title="Reset crop to full image"
+                      className="inline-flex h-9 w-8 items-center justify-center rounded-r-md border border-l-0 border-blue-200 bg-blue-50 text-blue-600 transition-colors duration-150 hover:bg-blue-100 hover:text-blue-800 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:w-7"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enhanceContrast}
+                  onClick={onToggleContrast}
+                  disabled={isBusy}
+                  title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
+                    enhanceContrast
+                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="sm:hidden">Contrast</span>
+                  <span className="hidden sm:inline">Enhance Contrast</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setZoomed((prev) => !prev)}
+                  aria-label={zoomed ? 'Fit image to frame' : 'Inspect image at full size'}
+                  title={zoomed ? 'Fit to frame' : 'Inspect full size'}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 sm:h-8 sm:w-8"
+                >
+                  {zoomed ? (
+                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
     </section>

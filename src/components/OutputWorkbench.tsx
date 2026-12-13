@@ -80,11 +80,11 @@ export function OutputWorkbench({
   return (
     <section
       aria-label="Extracted text"
-      className="flex min-h-[420px] flex-col rounded-xl border border-slate-200 bg-white lg:min-h-[600px]"
+      className="flex min-h-[340px] flex-col rounded-xl border border-slate-200 bg-white sm:min-h-[420px] lg:min-h-[600px]"
     >
       {/* Top Action & Language Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3 py-2.5 sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <label
             htmlFor="ocr-language-select"
             className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0"
@@ -96,7 +96,7 @@ export function OutputWorkbench({
             value={language}
             onChange={(event) => onLanguageChange(event.target.value)}
             disabled={isRunning}
-            className="h-9 rounded-lg border border-slate-300 bg-white px-3 pr-8 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-9 max-w-[165px] truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
           >
             <optgroup label="Featured Languages">
               {primaryLanguages.map((item) => (

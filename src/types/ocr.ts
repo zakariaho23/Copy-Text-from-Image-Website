@@ -10,6 +10,14 @@ export interface LanguageOption {
 
 export type RotationDegrees = 0 | 90 | 180 | 270;
 
+export interface CropRegion {
+  /** Normalized 0..1 coordinates relative to the rotated image */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface LoadedImage {
   id: string;
   file: File;
@@ -24,6 +32,7 @@ export interface LoadedImage {
 export interface PreprocessOptions {
   rotation: RotationDegrees;
   enhanceContrast: boolean;
+  crop?: CropRegion | null;
 }
 
 export type ExtractionStatus =

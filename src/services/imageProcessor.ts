@@ -3,7 +3,7 @@ import {
   MAX_FILE_SIZE_BYTES,
   MAX_OCR_DIMENSION_PX,
 } from '../config/ocr';
-import type { LoadedImage, PreprocessOptions } from '../types/ocr';
+import type { CropRegion, LoadedImage, PreprocessOptions, RotationDegrees } from '../types/ocr';
 
 export class ImageValidationError extends Error {
   constructor(message: string) {
@@ -80,65 +80,164 @@ export async function createLoadedImage(file: File): Promise<LoadedImage> {
   }
 }
 
+const MAX_CANVAS_AREA = 12_000_000;
+
+export function isEffectiveCrop(crop?: CropRegion | null): crop is CropRegion {
+  if (!crop) return false;
+  return (
+    crop.x > 0.002 ||
+    crop.y > 0.002 ||
+    crop.width < 0.998 ||
+    crop.height < 0.998
+  );
+}
+
+/**
+ * Shared helper that draws the rotated + cropped region of an image onto a canvas
+ * at the requested maximum output dimension.
+ */
+async function drawTransformedCanvas(
+  loaded: LoadedImage,
+  rotation: RotationDegrees,
+  crop: CropRegion | null | undefined,
+  maxOutputDim: number,
+  willReadFrequently = false,
+): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null> {
+  const img = await loadHtmlImage(loaded.objectUrl);
+  const isQuarterTurn = rotation === 90 || rotation === 270;
+  const rotW = isQuarterTurn ? loaded.height : loaded.width;
+  const rotH = isQuarterTurn ? loaded.width : loaded.height;
+
+  const activeCrop = isEffectiveCrop(crop)
+    ? crop
+    : { x: 0, y: 0, width: 1, height: 1 };
+  const sx = Math.max(0, Math.round(activeCrop.x * rotW));
+  const sy = Math.max(0, Math.round(activeCrop.y * rotH));
+  const sw = Math.max(1, Math.min(rotW - sx, Math.round(activeCrop.width * rotW)));
+  const sh = Math.max(1, Math.min(rotH - sy, Math.round(activeCrop.height * rotH)));
+
+  const outScale =
+    sw > maxOutputDim || sh > maxOutputDim
+      ? Math.min(maxOutputDim / sw, maxOutputDim / sh)
+      : 1;
+  const outW = Math.max(1, Math.round(sw * outScale));
+  const outH = Math.max(1, Math.round(sh * outScale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d', { willReadFrequently });
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+
+  if (rotation === 0) {
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    return { canvas, ctx };
+  }
+
+  const areaScale =
+    rotW * rotH > MAX_CANVAS_AREA ? Math.sqrt(MAX_CANVAS_AREA / (rotW * rotH)) : 1;
+  const tmpW = Math.max(1, Math.round(rotW * areaScale));
+  const tmpH = Math.max(1, Math.round(rotH * areaScale));
+  const drawW = Math.max(1, Math.round(loaded.width * areaScale));
+  const drawH = Math.max(1, Math.round(loaded.height * areaScale));
+
+  const rotCanvas = document.createElement('canvas');
+  rotCanvas.width = tmpW;
+  rotCanvas.height = tmpH;
+  const rotCtx = rotCanvas.getContext('2d');
+  if (!rotCtx) return null;
+
+  rotCtx.fillStyle = '#ffffff';
+  rotCtx.fillRect(0, 0, tmpW, tmpH);
+  rotCtx.save();
+  rotCtx.translate(tmpW / 2, tmpH / 2);
+  rotCtx.rotate((rotation * Math.PI) / 180);
+  rotCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  rotCtx.restore();
+
+  ctx.drawImage(
+    rotCanvas,
+    sx * areaScale,
+    sy * areaScale,
+    sw * areaScale,
+    sh * areaScale,
+    0,
+    0,
+    outW,
+    outH,
+  );
+
+  return { canvas, ctx };
+}
+
 /**
  * Produces an OCR-ready source. Returns the original Blob directly when no rotation,
- * contrast enhancement, or downscaling is needed (zero extra memory/CPU overhead).
+ * crop, contrast enhancement, or downscaling is needed (zero extra memory/CPU overhead).
  */
 export async function prepareImageForOcr(
   loaded: LoadedImage,
   options: PreprocessOptions,
 ): Promise<Blob | HTMLCanvasElement> {
+  const hasCrop = isEffectiveCrop(options.crop);
   const needsDownscale =
-    loaded.width > MAX_OCR_DIMENSION_PX || loaded.height > MAX_OCR_DIMENSION_PX;
+    !hasCrop &&
+    (loaded.width > MAX_OCR_DIMENSION_PX || loaded.height > MAX_OCR_DIMENSION_PX);
   const needsTransform =
-    options.rotation !== 0 || options.enhanceContrast || needsDownscale;
+    options.rotation !== 0 || options.enhanceContrast || needsDownscale || hasCrop;
 
   if (!needsTransform) {
     return loaded.file;
   }
 
-  const img = await loadHtmlImage(loaded.objectUrl);
-
-  const scale = needsDownscale
-    ? Math.min(
-        MAX_OCR_DIMENSION_PX / loaded.width,
-        MAX_OCR_DIMENSION_PX / loaded.height,
-      )
-    : 1;
-
-  const scaledWidth = Math.max(1, Math.round(loaded.width * scale));
-  const scaledHeight = Math.max(1, Math.round(loaded.height * scale));
-  const isQuarterTurn = options.rotation === 90 || options.rotation === 270;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = isQuarterTurn ? scaledHeight : scaledWidth;
-  canvas.height = isQuarterTurn ? scaledWidth : scaledHeight;
-
-  const ctx = canvas.getContext('2d', { willReadFrequently: options.enhanceContrast });
-  if (!ctx) {
+  const rendered = await drawTransformedCanvas(
+    loaded,
+    options.rotation,
+    options.crop,
+    MAX_OCR_DIMENSION_PX,
+    options.enhanceContrast,
+  );
+  if (!rendered) {
     return loaded.file;
   }
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.save();
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate((options.rotation * Math.PI) / 180);
-  ctx.drawImage(
-    img,
-    -scaledWidth / 2,
-    -scaledHeight / 2,
-    scaledWidth,
-    scaledHeight,
-  );
-  ctx.restore();
-
   if (options.enhanceContrast) {
-    applyGrayscaleContrastStretch(ctx, canvas.width, canvas.height);
+    applyGrayscaleContrastStretch(rendered.ctx, rendered.canvas.width, rendered.canvas.height);
   }
 
-  return canvas;
+  return rendered.canvas;
+}
+
+/**
+ * Renders a lightweight preview ObjectURL when rotation or crop is applied
+ * so the displayed image matches the exact OCR orientation and region.
+ */
+export async function renderPreviewObjectUrl(
+  loaded: LoadedImage,
+  rotation: RotationDegrees,
+  crop?: CropRegion | null,
+): Promise<string | null> {
+  const hasCrop = isEffectiveCrop(crop);
+  if (rotation === 0 && !hasCrop) {
+    return null;
+  }
+
+  const rendered = await drawTransformedCanvas(loaded, rotation, crop, 1800, false);
+  if (!rendered) {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    rendered.canvas.toBlob(
+      (blob) => {
+        resolve(blob ? URL.createObjectURL(blob) : null);
+      },
+      'image/jpeg',
+      0.92,
+    );
+  });
 }
 
 /**

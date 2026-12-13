@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { ACCEPTED_FILE_EXTENSIONS, MAX_HISTORY_ITEMS } from './config/ocr';
 import type {
+  CropRegion,
   ExtractionProgress,
   HistoryEntry,
   LoadedImage,
@@ -42,6 +43,8 @@ export function App() {
   );
   const [image, setImage] = useState<LoadedImage | null>(null);
   const [rotation, setRotation] = useState<RotationDegrees>(0);
+  const [crop, setCrop] = useState<CropRegion | null>(null);
+  const [isCropping, setIsCropping] = useState(false);
 
   const [text, setText] = useState<string>('');
   const [textBeforeClean, setTextBeforeClean] = useState<string | null>(null);
@@ -106,6 +109,8 @@ export function App() {
         return nextImage;
       });
       setRotation(0);
+      setCrop(null);
+      setIsCropping(false);
       setProgress(IDLE_PROGRESS);
       setConfidence(null);
       setDurationMs(null);
@@ -139,21 +144,42 @@ export function App() {
       return null;
     });
     setRotation(0);
+    setCrop(null);
+    setIsCropping(false);
     setProgress(IDLE_PROGRESS);
     setErrorMessage(null);
   }, []);
 
   const handleRotateLeft = useCallback(() => {
     setRotation((prev) => (((prev - 90) % 360 + 360) % 360) as RotationDegrees);
+    setCrop(null);
+    setIsCropping(false);
   }, []);
 
   const handleRotateRight = useCallback(() => {
     setRotation((prev) => ((prev + 90) % 360) as RotationDegrees);
+    setCrop(null);
+    setIsCropping(false);
+  }, []);
+
+  const handleStartCrop = useCallback(() => {
+    setCrop((prev) => prev ?? { x: 0.08, y: 0.08, width: 0.84, height: 0.84 });
+    setIsCropping(true);
+  }, []);
+
+  const handleFinishCrop = useCallback(() => {
+    setIsCropping(false);
+  }, []);
+
+  const handleResetCrop = useCallback(() => {
+    setCrop(null);
+    setIsCropping(false);
   }, []);
 
   const handleExtract = useCallback(async () => {
     if (!image || isRunning) return;
 
+    setIsCropping(false);
     setErrorMessage(null);
     setCopyError(null);
     setTextBeforeClean(null);
@@ -164,7 +190,7 @@ export function App() {
       const result = await ocrEngine.recognize(
         image,
         language,
-        { rotation, enhanceContrast },
+        { rotation, enhanceContrast, crop },
         (nextProgress) => setProgress(nextProgress),
       );
 
@@ -204,7 +230,7 @@ export function App() {
           : 'An unexpected error occurred during text extraction.',
       );
     }
-  }, [enhanceContrast, image, isRunning, language, rotation]);
+  }, [crop, enhanceContrast, image, isRunning, language, rotation]);
 
   const handleCancel = useCallback(() => {
     void ocrEngine.cancel();
@@ -375,6 +401,8 @@ export function App() {
             image={image}
             rotation={rotation}
             enhanceContrast={enhanceContrast}
+            crop={crop}
+            isCropping={isCropping}
             isBusy={isRunning}
             onSelectFile={(file) => void handleLoadFile(file)}
             onTriggerUpload={handleTriggerUpload}
@@ -382,6 +410,10 @@ export function App() {
             onRotateLeft={handleRotateLeft}
             onRotateRight={handleRotateRight}
             onToggleContrast={() => setEnhanceContrast((prev) => !prev)}
+            onStartCrop={handleStartCrop}
+            onCropChange={setCrop}
+            onFinishCrop={handleFinishCrop}
+            onResetCrop={handleResetCrop}
           />
 
           <OutputWorkbench
