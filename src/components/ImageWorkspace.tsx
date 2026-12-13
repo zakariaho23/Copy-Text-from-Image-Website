@@ -126,7 +126,7 @@ export function ImageWorkspace({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-[300px] flex-col rounded-xl border bg-white transition-colors duration-150 sm:min-h-[420px] lg:min-h-[600px] ${
+      className={`flex min-h-75 flex-col rounded-xl border bg-white transition-colors duration-150 sm:min-h-105 lg:min-h-150 ${
         isDragging ? 'border-blue-500 bg-blue-50/30' : 'border-slate-200'
       }`}
     >
@@ -190,7 +190,7 @@ export function ImageWorkspace({
             className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-5 py-8 transition-colors duration-150 sm:px-6 sm:py-12 ${
               isDragging
                 ? 'border-blue-500 bg-blue-50/60'
-                : 'border-slate-300 bg-[#F8F9FB] hover:border-blue-400 hover:bg-blue-50/20'
+                : 'border-slate-300 bg-canvas hover:border-blue-400 hover:bg-blue-50/20'
             }`}
           >
             <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600 sm:mb-4">
@@ -214,7 +214,7 @@ export function ImageWorkspace({
       ) : (
         <>
           <div
-            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/75 p-3 sm:p-6 ${
+            className={`relative flex flex-1 items-center justify-center bg-surface-subtle/75 p-3 sm:p-6 ${
               zoomed && !isCropping ? 'overflow-auto' : 'overflow-hidden'
             }`}
           >
@@ -226,7 +226,7 @@ export function ImageWorkspace({
                 className={`block rounded border border-slate-200/80 bg-white select-none ${
                   zoomed && !isCropping
                     ? 'max-w-none'
-                    : 'max-h-[340px] max-w-full object-contain sm:max-h-[460px]'
+                    : 'max-h-85 max-w-full object-contain sm:max-h-115'
                 }`}
                 style={{
                   filter: enhanceContrast ? 'grayscale(100%) contrast(1.28)' : 'none',

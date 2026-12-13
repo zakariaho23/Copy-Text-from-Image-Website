@@ -15,7 +15,7 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-3 px-4 sm:gap-8 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-340 items-center justify-between gap-3 px-4 sm:gap-8 sm:px-6 lg:px-8">
         <a
           href="/"
           className="font-display text-[15px] font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 sm:text-[17px]"

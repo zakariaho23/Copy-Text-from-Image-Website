@@ -59,7 +59,7 @@ export function ShortcutModal({ isOpen, onClose }: ShortcutModalProps) {
               className="flex items-center justify-between gap-4 py-3 text-sm"
             >
               <span className="text-slate-600">{item.description}</span>
-              <kbd className="rounded border border-slate-200 bg-[#F8F9FB] px-2 py-0.5 font-mono text-xs font-medium text-slate-800 whitespace-nowrap shrink-0">
+              <kbd className="rounded border border-slate-200 bg-canvas px-2 py-0.5 font-mono text-xs font-medium text-slate-800 whitespace-nowrap shrink-0">
                 {item.keys}
               </kbd>
             </li>

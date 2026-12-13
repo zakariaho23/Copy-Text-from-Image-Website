@@ -104,7 +104,7 @@ export function HistoryDrawer({
               return (
                 <div
                   key={entry.id}
-                  className="group px-5 py-4 transition-colors duration-150 hover:bg-[#F8F9FB]"
+                  className="group px-5 py-4 transition-colors duration-150 hover:bg-canvas"
                 >
                   <div className="mb-1.5 flex items-center justify-between gap-3">
                     <p

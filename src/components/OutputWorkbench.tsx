@@ -80,7 +80,7 @@ export function OutputWorkbench({
   return (
     <section
       aria-label="Extracted text"
-      className="flex min-h-[340px] flex-col rounded-xl border border-slate-200 bg-white sm:min-h-[420px] lg:min-h-[600px]"
+      className="flex min-h-85 flex-col rounded-xl border border-slate-200 bg-white sm:min-h-105 lg:min-h-150"
     >
       {/* Top Action & Language Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3 py-2.5 sm:gap-3 sm:px-4">
@@ -96,7 +96,7 @@ export function OutputWorkbench({
             value={language}
             onChange={(event) => onLanguageChange(event.target.value)}
             disabled={isRunning}
-            className="h-9 max-w-[165px] truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
+            className="h-9 max-w-41.25 truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
           >
             <optgroup label="Featured Languages">
               {primaryLanguages.map((item) => (
@@ -130,7 +130,11 @@ export function OutputWorkbench({
               type="button"
               onClick={onExtract}
               disabled={!hasImage}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0"
+              className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors duration-150 active:scale-[0.99] whitespace-nowrap shrink-0 ${
+                hasImage
+                  ? 'bg-blue-600 text-white hover:bg-blue-700'
+                  : 'cursor-not-allowed bg-slate-200 text-slate-500'
+              }`}
             >
               <ScanText className="h-4 w-4" aria-hidden="true" />
               <span>Extract Text</span>
@@ -144,7 +148,7 @@ export function OutputWorkbench({
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-slate-200 bg-[#F8F9FB] px-4 py-3"
+          className="border-b border-slate-200 bg-canvas px-4 py-3"
         >
           <div className="mb-2 flex items-center justify-between gap-4 text-xs">
             <span className="inline-flex items-center gap-2 font-medium text-slate-700">

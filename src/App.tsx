@@ -369,7 +369,7 @@ export function App() {
   }, [handleCancel, handleCopy, handleExtract, handleTriggerUpload, image, isRunning, text]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8F9FB] text-slate-900">
+    <div className="flex min-h-screen flex-col bg-canvas text-slate-900">
       <input
         ref={fileInputRef}
         type="file"
@@ -386,7 +386,7 @@ export function App() {
         onTriggerUpload={handleTriggerUpload}
       />
 
-      <main className="mx-auto flex w-full max-w-[1360px] flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+      <main className="mx-auto flex w-full max-w-340 flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
           <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
             Extract editable text from any image
