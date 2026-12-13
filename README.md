@@ -1,19 +1,15 @@
-<div align="center">
-
 # 📋 Copy Text from Image
 
 **Extract text from any image in seconds, right in your browser.**
 Upload, drop, or paste a screenshot, and get editable, copy-ready text with OCR.
 
-### 🌐 [copytextfromimage.vercel.app](https://copytextfromimage.vercel.app/)
+## 🌐 [copytextfromimage.vercel.app](https://copytextfromimage.vercel.app/)
 
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Tesseract.js](https://img.shields.io/badge/OCR-Tesseract.js-green)
-
-</div>
 
 ---
 
@@ -87,7 +83,7 @@ npm run lint
 
 ## 📁 Project Structure
 
-```
+```text
 ├── index.html
 ├── server.ts            # Express server
 ├── vite.config.ts
@@ -109,8 +105,4 @@ Released under the ISC License.
 
 ---
 
-<div align="center">
-
 Made with ❤️ by [zakariaho23](https://github.com/zakariaho23) · [Visit the website](https://copytextfromimage.vercel.app/)
-
-</div>
