@@ -2,8 +2,10 @@ import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
   PREFS_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  normalizeLanguageCodes,
 } from '../config/ocr';
-import type { HistoryEntry } from '../types/ocr';
+import type { HistoryEntry, ThemeMode } from '../types/ocr';
 
 const MAX_STORED_TEXT_LENGTH = 50_000;
 
@@ -47,7 +49,7 @@ export function saveHistory(entries: HistoryEntry[]): void {
 }
 
 export interface StoredPreferences {
-  language: string;
+  languages: string[];
   enhanceContrast: boolean;
 }
 
@@ -57,7 +59,14 @@ export function loadPreferences(): Partial<StoredPreferences> {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const prefs: Partial<StoredPreferences> = {};
-    if (typeof parsed.language === 'string') prefs.language = parsed.language;
+
+    if (Array.isArray(parsed.languages)) {
+      const codes = parsed.languages.filter((item): item is string => typeof item === 'string');
+      prefs.languages = normalizeLanguageCodes(codes);
+    } else if (typeof parsed.language === 'string') {
+      prefs.languages = normalizeLanguageCodes(parsed.language.split('+'));
+    }
+
     if (typeof parsed.enhanceContrast === 'boolean') {
       prefs.enhanceContrast = parsed.enhanceContrast;
     }
@@ -70,6 +79,29 @@ export function loadPreferences(): Partial<StoredPreferences> {
 export function savePreferences(prefs: StoredPreferences): void {
   try {
     localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+export function loadInitialTheme(): ThemeMode {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === 'light' || stored === 'dark') {
+      return stored;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+export function saveTheme(mode: ThemeMode): void {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, mode);
   } catch {
     // Ignore storage restriction
   }

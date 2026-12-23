@@ -1,4 +1,4 @@
-import type { LanguageOption } from '../types/ocr';
+import type { LanguageOption, TextDirection } from '../types/ocr';
 
 export const ACCEPTED_MIME_TYPES = [
   'image/png',
@@ -12,9 +12,14 @@ export const ACCEPTED_FILE_EXTENSIONS = '.png,.jpg,.jpeg,.webp,.bmp,.gif';
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const MAX_OCR_DIMENSION_PX = 3200;
-export const MAX_HISTORY_ITEMS = 15;
+export const MAX_HISTORY_ITEMS = 20;
+export const MAX_BATCH_ITEMS = 30;
+export const LOW_CONFIDENCE_THRESHOLD = 75;
+export const MEDIUM_CONFIDENCE_THRESHOLD = 88;
+
 export const HISTORY_STORAGE_KEY = 'copy-text-ocr:history:v1';
 export const PREFS_STORAGE_KEY = 'copy-text-ocr:prefs:v1';
+export const THEME_STORAGE_KEY = 'copy-text-ocr:theme:v1';
 
 export const LANGUAGES: readonly LanguageOption[] = [
   { code: 'eng', label: 'English', nativeName: 'English', dir: 'ltr', group: 'primary' },
@@ -29,8 +34,43 @@ export const LANGUAGES: readonly LanguageOption[] = [
   { code: 'rus', label: 'Russian', nativeName: 'Русский', dir: 'ltr', group: 'additional' },
 ] as const;
 
+export const LANGUAGE_PRESETS: ReadonlyArray<{ label: string; codes: string[] }> = [
+  { label: 'Eng + Ara', codes: ['eng', 'ara'] },
+  { label: 'Eng + Tur', codes: ['eng', 'tur'] },
+  { label: 'Eng + Chi', codes: ['eng', 'chi_sim'] },
+];
+
 export function getLanguageOption(code: string): LanguageOption {
   return LANGUAGES.find((lang) => lang.code === code) ?? LANGUAGES[0];
+}
+
+export function normalizeLanguageCodes(codes: string[]): string[] {
+  const validSet = new Set(LANGUAGES.map((l) => l.code));
+  const unique = Array.from(new Set(codes.filter((c) => validSet.has(c))));
+  return unique.length > 0 ? unique : ['eng'];
+}
+
+export function formatLanguageCombo(codeOrCombo: string): string {
+  const codes = codeOrCombo.split('+').filter(Boolean);
+  if (codes.length === 0) return LANGUAGES[0].label;
+  return codes.map((code) => getLanguageOption(code).label).join(' + ');
+}
+
+export function formatLanguageShort(codes: string[]): string {
+  const normalized = normalizeLanguageCodes(codes);
+  if (normalized.length === 1) {
+    return getLanguageOption(normalized[0]).label;
+  }
+  if (normalized.length === 2) {
+    return `${getLanguageOption(normalized[0]).label} + ${getLanguageOption(normalized[1]).label}`;
+  }
+  return `${getLanguageOption(normalized[0]).label} +${normalized.length - 1}`;
+}
+
+export function getComboDirection(codes: string[]): TextDirection {
+  if (codes.length === 0) return 'ltr';
+  const hasRtl = codes.some((code) => getLanguageOption(code).dir === 'rtl');
+  return codes.length === 1 && hasRtl ? 'rtl' : hasRtl ? 'rtl' : 'ltr';
 }
 
 export const TESSERACT_STAGE_LABELS: Record<string, string> = {

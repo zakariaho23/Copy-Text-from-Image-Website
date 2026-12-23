@@ -1,4 +1,5 @@
-import type { TextMetrics } from '../types/ocr';
+import { formatLanguageCombo } from '../config/ocr';
+import type { CropRect, ExportFormat, TextDirection, TextMetrics, WordBox } from '../types/ocr';
 
 export function computeTextMetrics(text: string): TextMetrics {
   if (!text) {
@@ -10,7 +11,6 @@ export function computeTextMetrics(text: string): TextMetrics {
     return { characters: text.length, words: 0, lines: text.split('\n').length };
   }
 
-  // Count whitespace-delimited words plus CJK character runs for accurate multilingual counts
   const words = trimmed.split(/\s+/).filter(Boolean).length;
   const lines = text.split('\n').length;
 
@@ -22,9 +22,21 @@ export function computeTextMetrics(text: string): TextMetrics {
 }
 
 /**
- * Unwraps accidental hard line breaks inside paragraphs produced by OCR
- * while preserving explicit paragraph breaks (blank lines) and list items.
+ * Detects dominant RTL vs LTR reading direction from the first strong character
+ * when multi-language OCR output might start in either script.
  */
+export function detectTextDirection(
+  text: string,
+  fallback: TextDirection,
+): TextDirection {
+  if (!text || !text.trim()) return fallback;
+  const strongMatch = text.match(/[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]|[A-Za-z\u00C0-\u024F\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/);
+  if (!strongMatch) return fallback;
+  return /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(strongMatch[0])
+    ? 'rtl'
+    : 'ltr';
+}
+
 export function cleanOcrLineBreaks(text: string): string {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) return '';
@@ -35,8 +47,7 @@ export function cleanOcrLineBreaks(text: string): string {
     const merged: string[] = [];
 
     for (const line of lines) {
-      const isListOrHeading =
-        /^([-*•▪◦]|\d+[.)]|[a-zA-Z][.)])\s+/.test(line);
+      const isListOrHeading = /^([-*•▪◦]|\d+[.)]|[a-zA-Z][.)])\s+/.test(line);
 
       if (merged.length === 0 || isListOrHeading) {
         merged.push(line);
@@ -56,21 +67,157 @@ export function cleanOcrLineBreaks(text: string): string {
   return cleaned.join('\n\n').replace(/[ \t]{2,}/g, ' ');
 }
 
-export function downloadTextFile(text: string, sourceFileName?: string): void {
-  const baseName = sourceFileName
-    ? sourceFileName.replace(/\.[^.]+$/, '')
-    : 'extracted-text';
-  const safeBase = baseName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'extracted-text';
+export interface TextMatch {
+  start: number;
+  end: number;
+}
 
-  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+export function findAllMatches(
+  text: string,
+  query: string,
+  caseSensitive: boolean,
+): TextMatch[] {
+  if (!query || !text) return [];
+  const haystack = caseSensitive ? text : text.toLowerCase();
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const matches: TextMatch[] = [];
+  let cursor = 0;
+
+  while (cursor <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, cursor);
+    if (index === -1) break;
+    matches.push({ start: index, end: index + needle.length });
+    cursor = index + Math.max(1, needle.length);
+  }
+
+  return matches;
+}
+
+export function replaceAllMatches(
+  text: string,
+  query: string,
+  replacement: string,
+  caseSensitive: boolean,
+): { nextText: string; count: number } {
+  const matches = findAllMatches(text, query, caseSensitive);
+  if (matches.length === 0) {
+    return { nextText: text, count: 0 };
+  }
+
+  let result = '';
+  let lastIndex = 0;
+  for (const match of matches) {
+    result += text.slice(lastIndex, match.start) + replacement;
+    lastIndex = match.end;
+  }
+  result += text.slice(lastIndex);
+  return { nextText: result, count: matches.length };
+}
+
+export interface ExportItemPayload {
+  fileName: string;
+  language: string;
+  confidence: number | null;
+  durationMs: number | null;
+  text: string;
+  crop: CropRect | null;
+  words: WordBox[];
+}
+
+function sanitizeFileBase(rawName?: string): string {
+  const base = rawName ? rawName.replace(/\.[^.]+$/, '') : 'extracted-text';
+  return base.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'extracted-text';
+}
+
+function triggerDownload(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `${safeBase}.txt`;
+  anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function formatExportContent(
+  format: ExportFormat,
+  items: ExportItemPayload[],
+): string {
+  const exportedAt = new Date().toISOString();
+
+  if (format === 'txt') {
+    if (items.length === 1) return items[0].text;
+    return items
+      .map((item) => `=== ${item.fileName} ===\n\n${item.text}`)
+      .join('\n\n\n');
+  }
+
+  if (format === 'md') {
+    const sections = items.map((item) => {
+      const metrics = computeTextMetrics(item.text);
+      const metaParts = [
+        `Language: ${formatLanguageCombo(item.language)}`,
+        `Words: ${metrics.words}`,
+        item.confidence !== null ? `Confidence: ${item.confidence}%` : null,
+        item.durationMs !== null ? `Duration: ${formatDuration(item.durationMs)}` : null,
+      ].filter(Boolean);
+
+      return `# ${item.fileName}\n\n_${metaParts.join(' · ')}_\n\n${item.text}`;
+    });
+
+    return sections.join('\n\n---\n\n') + '\n';
+  }
+
+  const payload = {
+    exportedAt,
+    count: items.length,
+    items: items.map((item) => ({
+      fileName: item.fileName,
+      language: item.language,
+      languageLabel: formatLanguageCombo(item.language),
+      confidence: item.confidence,
+      durationMs: item.durationMs,
+      metrics: computeTextMetrics(item.text),
+      crop: item.crop,
+      text: item.text,
+      words: item.words.map((w) => ({
+        text: w.text,
+        confidence: w.confidence,
+        bbox: {
+          x: Number(w.x.toFixed(4)),
+          y: Number(w.y.toFixed(4)),
+          width: Number(w.width.toFixed(4)),
+          height: Number(w.height.toFixed(4)),
+        },
+      })),
+    })),
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+export function downloadExport(
+  format: ExportFormat,
+  items: ExportItemPayload[],
+  baseName?: string,
+): void {
+  if (items.length === 0) return;
+
+  const mimeMap: Record<ExportFormat, string> = {
+    txt: 'text/plain',
+    md: 'text/markdown',
+    json: 'application/json',
+  };
+
+  const name =
+    items.length > 1
+      ? `${sanitizeFileBase(baseName ?? 'ocr-batch')}-${items.length}-images.${format}`
+      : `${sanitizeFileBase(items[0].fileName)}.${format}`;
+
+  const content = formatExportContent(format, items);
+  triggerDownload(content, name, mimeMap[format]);
 }
 
 export function formatBytes(bytes: number): string {

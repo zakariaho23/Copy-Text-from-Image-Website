@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { ACCEPTED_FILE_EXTENSIONS, MAX_HISTORY_ITEMS } from './config/ocr';
+import {
+  ACCEPTED_FILE_EXTENSIONS,
+  LOW_CONFIDENCE_THRESHOLD,
+  MAX_BATCH_ITEMS,
+  MAX_HISTORY_ITEMS,
+  normalizeLanguageCodes,
+} from './config/ocr';
 import type {
-  CropRegion,
+  BatchItem,
+  CropRect,
+  ExportFormat,
   ExtractionProgress,
   HistoryEntry,
-  LoadedImage,
   RotationDegrees,
+  ThemeMode,
 } from './types/ocr';
 import { createLoadedImage, ImageValidationError } from './services/imageProcessor';
 import { OcrCancelledError, ocrEngine } from './services/ocrEngine';
@@ -14,20 +22,23 @@ import { copyToClipboard } from './services/clipboard';
 import {
   cleanOcrLineBreaks,
   computeTextMetrics,
-  downloadTextFile,
+  downloadExport,
 } from './services/textUtils';
+import type { ExportItemPayload } from './services/textUtils';
 import {
   loadHistory,
+  loadInitialTheme,
   loadPreferences,
   saveHistory,
   savePreferences,
+  saveTheme,
 } from './services/historyStorage';
 import { TopBar } from './components/TopBar';
+import { BatchQueueBar } from './components/BatchQueueBar';
 import { ImageWorkspace } from './components/ImageWorkspace';
 import { OutputWorkbench } from './components/OutputWorkbench';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ShortcutModal } from './components/ShortcutModal';
-import { Footer } from './components/Footer';
 
 const IDLE_PROGRESS: ExtractionProgress = {
   status: 'idle',
@@ -35,25 +46,39 @@ const IDLE_PROGRESS: ExtractionProgress = {
   percent: 0,
 };
 
+function makeBatchItemId(): string {
+  return `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function App() {
   const initialPrefs = useMemo(() => loadPreferences(), []);
 
-  const [language, setLanguage] = useState<string>(initialPrefs.language ?? 'eng');
-  const [enhanceContrast, setEnhanceContrast] = useState<boolean>(
+  const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+  const [selectedLanguages, setSelectedLanguages] = useState<string[]>(
+    initialPrefs.languages ?? ['eng'],
+  );
+  const [defaultEnhanceContrast, setDefaultEnhanceContrast] = useState<boolean>(
     initialPrefs.enhanceContrast ?? false,
   );
-  const [image, setImage] = useState<LoadedImage | null>(null);
-  const [rotation, setRotation] = useState<RotationDegrees>(0);
-  const [crop, setCrop] = useState<CropRegion | null>(null);
-  const [isCropping, setIsCropping] = useState(false);
 
-  const [text, setText] = useState<string>('');
-  const [textBeforeClean, setTextBeforeClean] = useState<string | null>(null);
-  const [confidence, setConfidence] = useState<number | null>(null);
-  const [durationMs, setDurationMs] = useState<number | null>(null);
-  const [progress, setProgress] = useState<ExtractionProgress>(IDLE_PROGRESS);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [items, setItems] = useState<BatchItem[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
 
+  // Fallback text buffer when restoring a history item without an active image
+  const [standaloneText, setStandaloneText] = useState('');
+  const [standaloneConfidence, setStandaloneConfidence] = useState<number | null>(null);
+  const [standaloneUndo, setStandaloneUndo] = useState<{
+    text: string;
+    label: string;
+  } | null>(null);
+
+  const [cropMode, setCropMode] = useState(false);
+  const [showOverlay, setShowOverlay] = useState(false);
+  const [overlayLowOnly, setOverlayLowOnly] = useState(true);
+  const [findOpen, setFindOpen] = useState(false);
+
+  const [globalError, setGlobalError] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [copyError, setCopyError] = useState<string | null>(null);
 
@@ -63,73 +88,157 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const imageRef = useRef<LoadedImage | null>(null);
+  const batchCancelRef = useRef(false);
+  const itemsRef = useRef<BatchItem[]>([]);
 
-  imageRef.current = image;
+  itemsRef.current = items;
 
-  const isRunning =
-    progress.status === 'preparing' ||
-    progress.status === 'loading' ||
-    progress.status === 'recognizing';
+  const activeItem = useMemo(
+    () => items.find((item) => item.id === activeId) ?? null,
+    [items, activeId],
+  );
 
-  const metrics = useMemo(() => computeTextMetrics(text), [text]);
+  const isAnyRunning =
+    isBatchRunning || items.some((item) => item.status === 'running');
 
-  // Persist lightweight user preferences
+  const displayText = activeItem ? activeItem.text : standaloneText;
+  const displayConfidence = activeItem ? activeItem.confidence : standaloneConfidence;
+  const displayDurationMs = activeItem ? activeItem.durationMs : null;
+  const displayProgress = activeItem ? activeItem.progress : IDLE_PROGRESS;
+  const displayError = activeItem?.errorMessage ?? globalError;
+  const displayUndoLabel = activeItem
+    ? activeItem.undoLabel
+    : (standaloneUndo?.label ?? null);
+
+  const displayWords = activeItem?.words ?? [];
+  const lowConfidenceWordCount = useMemo(
+    () => displayWords.filter((w) => w.confidence < LOW_CONFIDENCE_THRESHOLD).length,
+    [displayWords],
+  );
+
+  const completedBatchCount = useMemo(
+    () => items.filter((item) => item.status === 'success' && item.text.trim().length > 0).length,
+    [items],
+  );
+
+  const metrics = useMemo(() => computeTextMetrics(displayText), [displayText]);
+
+  // Sync Tailwind v4 class-based dark theme
   useEffect(() => {
-    savePreferences({ language, enhanceContrast });
-  }, [language, enhanceContrast]);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    saveTheme(theme);
+  }, [theme]);
 
-  // Persist local extraction history
+  // Persist user preferences
+  useEffect(() => {
+    savePreferences({
+      languages: selectedLanguages,
+      enhanceContrast: defaultEnhanceContrast,
+    });
+  }, [selectedLanguages, defaultEnhanceContrast]);
+
+  // Persist history
   useEffect(() => {
     saveHistory(history);
   }, [history]);
 
-  // Cleanup active ObjectURL and Tesseract worker on unmount
+  // Cleanup ObjectURLs and OCR worker on unmount
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
-      if (imageRef.current) {
-        URL.revokeObjectURL(imageRef.current.objectUrl);
+      for (const item of itemsRef.current) {
+        URL.revokeObjectURL(item.image.objectUrl);
       }
       void ocrEngine.dispose();
     };
   }, []);
 
-  const handleLoadFile = useCallback(async (file: File) => {
-    setErrorMessage(null);
-    setCopyError(null);
+  const updateItem = useCallback(
+    (id: string, updater: (item: BatchItem) => BatchItem) => {
+      setItems((prev) => prev.map((item) => (item.id === id ? updater(item) : item)));
+    },
+    [],
+  );
 
-    try {
-      const nextImage = await createLoadedImage(file);
-      setImage((previous) => {
-        if (previous) {
-          URL.revokeObjectURL(previous.objectUrl);
+  const handleLoadFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setGlobalError(null);
+      setCopyError(null);
+
+      const remainingSlots = MAX_BATCH_ITEMS - itemsRef.current.length;
+      if (remainingSlots <= 0) {
+        setGlobalError(
+          `Batch limit reached (${MAX_BATCH_ITEMS} images). Remove an image or clear the queue to add more.`,
+        );
+        return;
+      }
+
+      const filesToLoad = files.slice(0, remainingSlots);
+      const errors: string[] = [];
+      const created: BatchItem[] = [];
+
+      for (const file of filesToLoad) {
+        try {
+          const loaded = await createLoadedImage(file);
+          created.push({
+            id: makeBatchItemId(),
+            image: loaded,
+            rotation: 0,
+            enhanceContrast: defaultEnhanceContrast,
+            crop: null,
+            status: 'idle',
+            progress: IDLE_PROGRESS,
+            text: '',
+            textBeforeUndo: null,
+            undoLabel: null,
+            confidence: null,
+            durationMs: null,
+            words: [],
+            languageCombo: null,
+            errorMessage: null,
+          });
+        } catch (error) {
+          errors.push(
+            error instanceof ImageValidationError
+              ? `${file.name}: ${error.message}`
+              : `${file.name}: Could not open image.`,
+          );
         }
-        return nextImage;
-      });
-      setRotation(0);
-      setCrop(null);
-      setIsCropping(false);
-      setProgress(IDLE_PROGRESS);
-      setConfidence(null);
-      setDurationMs(null);
-    } catch (error) {
-      const message =
-        error instanceof ImageValidationError
-          ? error.message
-          : 'Could not open the selected image file.';
-      setErrorMessage(message);
-    }
-  }, []);
+      }
+
+      if (created.length > 0) {
+        setItems((prev) => [...prev, ...created]);
+        setActiveId((current) => current ?? created[0].id);
+        // Select the newly dropped single image for immediate focus
+        if (created.length === 1) {
+          setActiveId(created[0].id);
+          setCropMode(false);
+          setShowOverlay(false);
+        }
+        setStandaloneText('');
+        setStandaloneConfidence(null);
+        setStandaloneUndo(null);
+      }
+
+      if (files.length > remainingSlots) {
+        errors.push(`Only ${remainingSlots} image(s) added due to the ${MAX_BATCH_ITEMS}-image limit.`);
+      }
+
+      if (errors.length > 0) {
+        setGlobalError(errors.join(' '));
+      }
+    },
+    [defaultEnhanceContrast],
+  );
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const selected = event.target.files?.[0];
-    if (selected) {
-      void handleLoadFile(selected);
+    const selected = Array.from(event.target.files ?? []);
+    if (selected.length > 0) {
+      void handleLoadFiles(selected);
     }
-    // Reset input so selecting the same file again still triggers onChange
     event.target.value = '';
   };
 
@@ -137,112 +246,238 @@ export function App() {
     fileInputRef.current?.click();
   }, []);
 
-  const handleClearImage = useCallback(() => {
-    setImage((previous) => {
-      if (previous) {
-        URL.revokeObjectURL(previous.objectUrl);
+  const handleRemoveItem = useCallback(
+    (id: string) => {
+      if (isAnyRunning) return;
+      const target = itemsRef.current.find((item) => item.id === id);
+      if (target) {
+        URL.revokeObjectURL(target.image.objectUrl);
       }
-      return null;
-    });
-    setRotation(0);
-    setCrop(null);
-    setIsCropping(false);
-    setProgress(IDLE_PROGRESS);
-    setErrorMessage(null);
+
+      setItems((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (activeId === id) {
+          setActiveId(next[0]?.id ?? null);
+          setCropMode(false);
+          setShowOverlay(false);
+        }
+        return next;
+      });
+    },
+    [activeId, isAnyRunning],
+  );
+
+  const handleClearQueue = useCallback(() => {
+    if (isAnyRunning) return;
+    for (const item of itemsRef.current) {
+      URL.revokeObjectURL(item.image.objectUrl);
+    }
+    setItems([]);
+    setActiveId(null);
+    setCropMode(false);
+    setShowOverlay(false);
+    setGlobalError(null);
+  }, [isAnyRunning]);
+
+  const handleSelectItem = useCallback((id: string) => {
+    setActiveId(id);
+    setCropMode(false);
+    setCopyState('idle');
+    setCopyError(null);
   }, []);
 
   const handleRotateLeft = useCallback(() => {
-    setRotation((prev) => (((prev - 90) % 360 + 360) % 360) as RotationDegrees);
-    setCrop(null);
-    setIsCropping(false);
-  }, []);
+    if (!activeItem) return;
+    updateItem(activeItem.id, (item) => ({
+      ...item,
+      rotation: (((item.rotation - 90) % 360 + 360) % 360) as RotationDegrees,
+      crop: null,
+      words: [],
+    }));
+    setShowOverlay(false);
+  }, [activeItem, updateItem]);
 
   const handleRotateRight = useCallback(() => {
-    setRotation((prev) => ((prev + 90) % 360) as RotationDegrees);
-    setCrop(null);
-    setIsCropping(false);
-  }, []);
+    if (!activeItem) return;
+    updateItem(activeItem.id, (item) => ({
+      ...item,
+      rotation: ((item.rotation + 90) % 360) as RotationDegrees,
+      crop: null,
+      words: [],
+    }));
+    setShowOverlay(false);
+  }, [activeItem, updateItem]);
 
-  const handleStartCrop = useCallback(() => {
-    setCrop((prev) => prev ?? { x: 0.08, y: 0.08, width: 0.84, height: 0.84 });
-    setIsCropping(true);
-  }, []);
+  const handleToggleContrast = useCallback(() => {
+    if (!activeItem) return;
+    const nextValue = !activeItem.enhanceContrast;
+    setDefaultEnhanceContrast(nextValue);
+    updateItem(activeItem.id, (item) => ({ ...item, enhanceContrast: nextValue }));
+  }, [activeItem, updateItem]);
 
-  const handleFinishCrop = useCallback(() => {
-    setIsCropping(false);
-  }, []);
+  const handleCropChange = useCallback(
+    (nextCrop: CropRect | null) => {
+      if (!activeItem) return;
+      updateItem(activeItem.id, (item) => ({
+        ...item,
+        crop: nextCrop,
+      }));
+    },
+    [activeItem, updateItem],
+  );
 
-  const handleResetCrop = useCallback(() => {
-    setCrop(null);
-    setIsCropping(false);
-  }, []);
+  const runSingleExtraction = useCallback(
+    async (item: BatchItem, langs: string[]): Promise<boolean> => {
+      updateItem(item.id, (curr) => ({
+        ...curr,
+        status: 'running',
+        errorMessage: null,
+        textBeforeUndo: null,
+        undoLabel: null,
+        progress: { status: 'preparing', stageLabel: 'Preparing image', percent: 5 },
+      }));
 
-  const handleExtract = useCallback(async () => {
-    if (!image || isRunning) return;
+      try {
+        const result = await ocrEngine.recognize(
+          item.image,
+          langs,
+          {
+            rotation: item.rotation,
+            enhanceContrast: item.enhanceContrast,
+            crop: item.crop,
+          },
+          (nextProgress) => {
+            updateItem(item.id, (curr) => ({
+              ...curr,
+              progress: nextProgress,
+            }));
+          },
+        );
 
-    setIsCropping(false);
-    setErrorMessage(null);
-    setCopyError(null);
-    setTextBeforeClean(null);
-    setConfidence(null);
-    setDurationMs(null);
-
-    try {
-      const result = await ocrEngine.recognize(
-        image,
-        language,
-        { rotation, enhanceContrast, crop },
-        (nextProgress) => setProgress(nextProgress),
-      );
-
-      setText(result.text);
-      setConfidence(result.confidence);
-      setDurationMs(result.durationMs);
-
-      if (result.text.trim().length > 0) {
-        const resultMetrics = computeTextMetrics(result.text);
-        const entry: HistoryEntry = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          fileName: image.name,
-          language: result.language,
+        updateItem(item.id, (curr) => ({
+          ...curr,
+          status: 'success',
+          progress: { status: 'success', stageLabel: 'Extraction complete', percent: 100 },
           text: result.text,
           confidence: result.confidence,
-          createdAt: Date.now(),
-          charCount: resultMetrics.characters,
-          wordCount: resultMetrics.words,
-        };
+          durationMs: result.durationMs,
+          words: result.words,
+          languageCombo: result.language,
+          errorMessage: null,
+        }));
 
-        setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ITEMS));
-      }
-    } catch (error) {
-      if (error instanceof OcrCancelledError) {
-        setProgress(IDLE_PROGRESS);
-        return;
-      }
+        if (result.text.trim().length > 0) {
+          const resultMetrics = computeTextMetrics(result.text);
+          const entry: HistoryEntry = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            fileName: item.image.name,
+            language: result.language,
+            text: result.text,
+            confidence: result.confidence,
+            createdAt: Date.now(),
+            charCount: resultMetrics.characters,
+            wordCount: resultMetrics.words,
+          };
+          setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ITEMS));
+        }
 
-      setProgress({
-        status: 'error',
-        stageLabel: 'Extraction failed',
-        percent: 0,
-      });
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'An unexpected error occurred during text extraction.',
+        return true;
+      } catch (error) {
+        if (error instanceof OcrCancelledError) {
+          updateItem(item.id, (curr) => ({
+            ...curr,
+            status: 'idle',
+            progress: IDLE_PROGRESS,
+          }));
+          return false;
+        }
+
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'An unexpected error occurred during text extraction.';
+
+        updateItem(item.id, (curr) => ({
+          ...curr,
+          status: 'error',
+          progress: { status: 'error', stageLabel: 'Extraction failed', percent: 0 },
+          errorMessage: msg,
+        }));
+        return true;
+      }
+    },
+    [updateItem],
+  );
+
+  const handleExtractActive = useCallback(async () => {
+    if (!activeItem || isAnyRunning) return;
+    setGlobalError(null);
+    setCopyError(null);
+    setCropMode(false);
+    await runSingleExtraction(activeItem, selectedLanguages);
+  }, [activeItem, isAnyRunning, runSingleExtraction, selectedLanguages]);
+
+  const handleExtractAll = useCallback(async () => {
+    if (isAnyRunning || itemsRef.current.length === 0) return;
+
+    setGlobalError(null);
+    setCopyError(null);
+    setCropMode(false);
+    batchCancelRef.current = false;
+    setIsBatchRunning(true);
+
+    const targets = itemsRef.current.filter(
+      (item) => item.status === 'idle' || item.status === 'error' || item.status === 'queued',
+    );
+    const idsToRun = new Set(targets.map((t) => t.id));
+
+    setItems((prev) =>
+      prev.map((item) =>
+        idsToRun.has(item.id)
+          ? { ...item, status: 'queued', errorMessage: null }
+          : item,
+      ),
+    );
+
+    try {
+      for (const target of targets) {
+        if (batchCancelRef.current) break;
+        const latest = itemsRef.current.find((i) => i.id === target.id);
+        if (!latest) continue;
+        setActiveId(latest.id);
+        const keepGoing = await runSingleExtraction(latest, selectedLanguages);
+        if (!keepGoing) break;
+      }
+    } finally {
+      // Reset any unstarted queued items back to idle if cancelled
+      setItems((prev) =>
+        prev.map((item) =>
+          item.status === 'queued'
+            ? { ...item, status: 'idle', progress: IDLE_PROGRESS }
+            : item,
+        ),
       );
+      setIsBatchRunning(false);
     }
-  }, [crop, enhanceContrast, image, isRunning, language, rotation]);
+  }, [isAnyRunning, runSingleExtraction, selectedLanguages]);
 
   const handleCancel = useCallback(() => {
+    batchCancelRef.current = true;
     void ocrEngine.cancel();
-    setProgress(IDLE_PROGRESS);
+    setIsBatchRunning(false);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.status === 'running' || item.status === 'queued'
+          ? { ...item, status: 'idle', progress: IDLE_PROGRESS }
+          : item,
+      ),
+    );
   }, []);
 
   const handleCopy = useCallback(async () => {
-    if (!text) return;
-
+    if (!displayText) return;
     setCopyError(null);
-    const result = await copyToClipboard(text);
+    const result = await copyToClipboard(displayText);
 
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -257,48 +492,138 @@ export function App() {
       setCopyState('error');
       setCopyError(result.error ?? 'Could not copy text to clipboard.');
     }
-  }, [text]);
+  }, [displayText]);
 
-  const handleDownload = useCallback(() => {
-    if (!text) return;
-    downloadTextFile(text, image?.name);
-  }, [image?.name, text]);
+  const buildPayloadFromItem = (item: BatchItem): ExportItemPayload => ({
+    fileName: item.image.name,
+    language: item.languageCombo ?? selectedLanguages.join('+'),
+    confidence: item.confidence,
+    durationMs: item.durationMs,
+    text: item.text,
+    crop: item.crop,
+    words: item.words,
+  });
+
+  const handleExportCurrent = useCallback(
+    (format: ExportFormat) => {
+      if (!displayText) return;
+      const payload: ExportItemPayload = activeItem
+        ? buildPayloadFromItem(activeItem)
+        : {
+            fileName: 'extracted-text.txt',
+            language: selectedLanguages.join('+'),
+            confidence: displayConfidence,
+            durationMs: null,
+            text: displayText,
+            crop: null,
+            words: [],
+          };
+      downloadExport(format, [payload]);
+    },
+    [activeItem, displayConfidence, displayText, selectedLanguages],
+  );
+
+  const handleExportBatch = useCallback(
+    (format: ExportFormat) => {
+      const completed = itemsRef.current.filter(
+        (item) => item.status === 'success' && item.text.trim().length > 0,
+      );
+      if (completed.length === 0) return;
+      downloadExport(
+        format,
+        completed.map(buildPayloadFromItem),
+        'ocr-batch',
+      );
+    },
+    [selectedLanguages],
+  );
+
+  const handleTextChange = useCallback(
+    (nextText: string) => {
+      if (activeItem) {
+        updateItem(activeItem.id, (item) => ({
+          ...item,
+          text: nextText,
+          textBeforeUndo: null,
+          undoLabel: null,
+        }));
+      } else {
+        setStandaloneText(nextText);
+        setStandaloneUndo(null);
+      }
+    },
+    [activeItem, updateItem],
+  );
+
+  const handleApplyBulkEdit = useCallback(
+    (nextText: string, label: string) => {
+      if (activeItem) {
+        updateItem(activeItem.id, (item) => ({
+          ...item,
+          textBeforeUndo: item.text,
+          undoLabel: label,
+          text: nextText,
+        }));
+      } else {
+        setStandaloneUndo({ text: standaloneText, label });
+        setStandaloneText(nextText);
+      }
+    },
+    [activeItem, standaloneText, updateItem],
+  );
+
+  const handleUndo = useCallback(() => {
+    if (activeItem && activeItem.textBeforeUndo !== null) {
+      updateItem(activeItem.id, (item) => ({
+        ...item,
+        text: item.textBeforeUndo ?? item.text,
+        textBeforeUndo: null,
+        undoLabel: null,
+      }));
+    } else if (standaloneUndo) {
+      setStandaloneText(standaloneUndo.text);
+      setStandaloneUndo(null);
+    }
+  }, [activeItem, standaloneUndo, updateItem]);
 
   const handleCleanLineBreaks = useCallback(() => {
-    if (!text) return;
-    const cleaned = cleanOcrLineBreaks(text);
-    if (cleaned === text) return;
-    setTextBeforeClean(text);
-    setText(cleaned);
-  }, [text]);
-
-  const handleUndoClean = useCallback(() => {
-    if (textBeforeClean === null) return;
-    setText(textBeforeClean);
-    setTextBeforeClean(null);
-  }, [textBeforeClean]);
-
-  const handleTextChange = useCallback((nextText: string) => {
-    setText(nextText);
-    setTextBeforeClean(null);
-  }, []);
+    if (!displayText) return;
+    const cleaned = cleanOcrLineBreaks(displayText);
+    if (cleaned === displayText) return;
+    handleApplyBulkEdit(cleaned, 'Undo Clean');
+  }, [displayText, handleApplyBulkEdit]);
 
   const handleClearText = useCallback(() => {
-    setText('');
-    setTextBeforeClean(null);
-    setConfidence(null);
-    setDurationMs(null);
-    setProgress(IDLE_PROGRESS);
-  }, []);
+    if (activeItem) {
+      updateItem(activeItem.id, (item) => ({
+        ...item,
+        text: '',
+        textBeforeUndo: null,
+        undoLabel: null,
+        words: [],
+        confidence: null,
+        durationMs: null,
+        progress: IDLE_PROGRESS,
+        status: 'idle',
+      }));
+      setShowOverlay(false);
+    } else {
+      setStandaloneText('');
+      setStandaloneConfidence(null);
+      setStandaloneUndo(null);
+    }
+  }, [activeItem, updateItem]);
 
   const handleRestoreHistory = useCallback((entry: HistoryEntry) => {
-    setLanguage(entry.language);
-    setText(entry.text);
-    setTextBeforeClean(null);
-    setConfidence(entry.confidence);
-    setDurationMs(null);
-    setErrorMessage(null);
-    setProgress(IDLE_PROGRESS);
+    const codes = normalizeLanguageCodes(entry.language.split('+'));
+    setSelectedLanguages(codes);
+    setActiveId(null);
+    setStandaloneText(entry.text);
+    setStandaloneConfidence(entry.confidence);
+    setStandaloneUndo(null);
+    setGlobalError(null);
+    setCropMode(false);
+    setShowOverlay(false);
   }, []);
 
   const handleDeleteHistory = useCallback((id: string) => {
@@ -309,28 +634,30 @@ export function App() {
     setHistory([]);
   }, []);
 
-  // Global clipboard image paste support (leaves normal text paste in textarea untouched)
+  // Global clipboard image paste support
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
-      if (isRunning) return;
-      const items = event.clipboardData?.items;
-      if (!items) return;
+      if (isAnyRunning) return;
+      const clipboardItems = event.clipboardData?.items;
+      if (!clipboardItems) return;
 
-      for (const item of Array.from(items)) {
+      const imageFiles: File[] = [];
+      for (const item of Array.from(clipboardItems)) {
         if (item.type.startsWith('image/')) {
-          const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            void handleLoadFile(pastedFile);
-            return;
-          }
+          const pasted = item.getAsFile();
+          if (pasted) imageFiles.push(pasted);
         }
+      }
+
+      if (imageFiles.length > 0) {
+        event.preventDefault();
+        void handleLoadFiles(imageFiles);
       }
     };
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [handleLoadFile, isRunning]);
+  }, [handleLoadFiles, isAnyRunning]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -338,15 +665,23 @@ export function App() {
       const mod = event.metaKey || event.ctrlKey;
 
       if (mod && event.key === 'Enter') {
-        if (image && !isRunning) {
+        if (activeItem && !isAnyRunning) {
           event.preventDefault();
-          void handleExtract();
+          void handleExtractActive();
+        }
+        return;
+      }
+
+      if (mod && event.key.toLowerCase() === 'f' && !event.shiftKey) {
+        if (displayText && !isAnyRunning) {
+          event.preventDefault();
+          setFindOpen(true);
         }
         return;
       }
 
       if (mod && event.shiftKey && event.key.toLowerCase() === 'c') {
-        if (text && !isRunning) {
+        if (displayText && !isAnyRunning) {
           event.preventDefault();
           void handleCopy();
         }
@@ -359,111 +694,147 @@ export function App() {
         return;
       }
 
-      if (event.key === 'Escape' && isRunning) {
-        event.preventDefault();
-        handleCancel();
+      if (event.key === 'Escape') {
+        if (isAnyRunning) {
+          event.preventDefault();
+          handleCancel();
+        } else if (cropMode) {
+          event.preventDefault();
+          setCropMode(false);
+        } else if (findOpen) {
+          event.preventDefault();
+          setFindOpen(false);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCancel, handleCopy, handleExtract, handleTriggerUpload, image, isRunning, text]);
+  }, [
+    activeItem,
+    cropMode,
+    displayText,
+    findOpen,
+    handleCancel,
+    handleCopy,
+    handleExtractActive,
+    handleTriggerUpload,
+    isAnyRunning,
+  ]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-slate-900">
+    <div className="flex min-h-screen flex-col bg-[#F8F9FB] text-slate-900 transition-colors duration-150 dark:bg-[#0B1120] dark:text-slate-100">
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept={ACCEPTED_FILE_EXTENSIONS}
         onChange={handleFileInputChange}
         className="sr-only"
-        aria-label="Upload image file"
+        aria-label="Upload one or more image files"
       />
 
       <TopBar
         historyCount={history.length}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onTriggerUpload={handleTriggerUpload}
       />
 
-      <main className="mx-auto flex w-full max-w-340 flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3.5">
-            <img
-              src="/logo-icon.png"
-              alt="CopyText icon"
-              className="h-10 w-10 rounded-xl shadow-xs shrink-0 sm:h-11 sm:w-11"
-            />
-            <div>
-              <h1 className="font-display text-lg font-bold tracking-tight text-navy sm:text-2xl">
-                Extract editable text from any image
-              </h1>
-              <p className="text-xs text-navy-muted sm:text-sm">
-                Upload, drop, paste, or crop — instant multi-language OCR.
-              </p>
-            </div>
-          </div>
-
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-brand shrink-0">
-            <span className="h-1.5 w-1.5 rounded-full bg-brand-bright" aria-hidden="true" />
-            <span>Private · Runs locally in your browser</span>
-          </span>
+      <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-100">
+            Extract editable text from any image
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Runs locally in your browser · Crop, combine languages, verify confidence, and export
+          </p>
         </div>
+
+        <BatchQueueBar
+          items={items}
+          activeId={activeId}
+          isBatchRunning={isBatchRunning}
+          isAnyRunning={isAnyRunning}
+          onSelectItem={handleSelectItem}
+          onRemoveItem={handleRemoveItem}
+          onAddMore={handleTriggerUpload}
+          onExtractAll={() => void handleExtractAll()}
+          onCancelBatch={handleCancel}
+          onClearAll={handleClearQueue}
+        />
 
         <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-2 lg:items-stretch">
           <ImageWorkspace
-            image={image}
-            rotation={rotation}
-            enhanceContrast={enhanceContrast}
-            crop={crop}
-            isCropping={isCropping}
-            isBusy={isRunning}
-            onSelectFile={(file) => void handleLoadFile(file)}
+            image={activeItem?.image ?? null}
+            rotation={activeItem?.rotation ?? 0}
+            enhanceContrast={activeItem?.enhanceContrast ?? defaultEnhanceContrast}
+            crop={activeItem?.crop ?? null}
+            cropMode={cropMode}
+            words={displayWords}
+            showOverlay={showOverlay}
+            overlayLowOnly={overlayLowOnly}
+            isBusy={isAnyRunning}
+            onSelectFiles={(files) => void handleLoadFiles(files)}
             onTriggerUpload={handleTriggerUpload}
-            onClearImage={handleClearImage}
+            onClearImage={() => activeItem && handleRemoveItem(activeItem.id)}
             onRotateLeft={handleRotateLeft}
             onRotateRight={handleRotateRight}
-            onToggleContrast={() => setEnhanceContrast((prev) => !prev)}
-            onStartCrop={handleStartCrop}
-            onCropChange={setCrop}
-            onFinishCrop={handleFinishCrop}
-            onResetCrop={handleResetCrop}
+            onToggleContrast={handleToggleContrast}
+            onCropChange={handleCropChange}
+            onToggleCropMode={() => {
+              setShowOverlay(false);
+              setCropMode((prev) => !prev);
+            }}
+            onToggleOverlay={() => setShowOverlay((prev) => !prev)}
+            onToggleOverlayFilter={() => setOverlayLowOnly((prev) => !prev)}
           />
 
           <OutputWorkbench
-            language={language}
-            text={text}
+            selectedLanguages={selectedLanguages}
+            text={displayText}
             metrics={metrics}
-            hasImage={Boolean(image)}
-            progress={progress}
-            confidence={confidence}
-            durationMs={durationMs}
-            errorMessage={errorMessage}
+            hasImage={Boolean(activeItem)}
+            progress={displayProgress}
+            confidence={displayConfidence}
+            durationMs={displayDurationMs}
+            lowConfidenceWordCount={lowConfidenceWordCount}
+            showOverlay={showOverlay}
+            errorMessage={displayError}
             copyState={copyState}
             copyError={copyError}
-            canUndoClean={textBeforeClean !== null}
-            onLanguageChange={setLanguage}
+            undoLabel={displayUndoLabel}
+            completedBatchCount={completedBatchCount}
+            findOpen={findOpen}
+            onToggleFind={setFindOpen}
+            onLanguagesChange={setSelectedLanguages}
             onTextChange={handleTextChange}
-            onExtract={() => void handleExtract()}
+            onApplyBulkEdit={handleApplyBulkEdit}
+            onUndo={handleUndo}
+            onExtract={() => void handleExtractActive()}
             onCancel={handleCancel}
             onCopy={() => void handleCopy()}
-            onDownload={handleDownload}
+            onExportCurrent={handleExportCurrent}
+            onExportBatch={handleExportBatch}
             onCleanLineBreaks={handleCleanLineBreaks}
-            onUndoClean={handleUndoClean}
             onClearText={handleClearText}
+            onShowOverlays={() => {
+              setCropMode(false);
+              setOverlayLowOnly(true);
+              setShowOverlay(true);
+            }}
             onDismissError={() => {
-              setErrorMessage(null);
+              setGlobalError(null);
               setCopyError(null);
+              if (activeItem?.errorMessage) {
+                updateItem(activeItem.id, (item) => ({ ...item, errorMessage: null }));
+              }
             }}
           />
         </div>
       </main>
-
-      <Footer
-        onOpenHistory={() => setHistoryOpen(true)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
 
       <HistoryDrawer
         isOpen={historyOpen}

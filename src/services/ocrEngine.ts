@@ -1,11 +1,13 @@
 import { createWorker } from 'tesseract.js';
-import type { LoggerMessage, Worker } from 'tesseract.js';
-import { TESSERACT_STAGE_LABELS } from '../config/ocr';
+import type { Block, LoggerMessage, Worker } from 'tesseract.js';
+import { TESSERACT_STAGE_LABELS, normalizeLanguageCodes } from '../config/ocr';
 import type {
+  CropRect,
   ExtractionProgress,
   ExtractionResult,
   LoadedImage,
   PreprocessOptions,
+  WordBox,
 } from '../types/ocr';
 import { prepareImageForOcr } from './imageProcessor';
 
@@ -17,6 +19,58 @@ export class OcrCancelledError extends Error {
 }
 
 type ProgressCallback = (progress: ExtractionProgress) => void;
+
+function extractNormalizedWords(
+  blocks: Block[] | null | undefined,
+  ocrWidth: number,
+  ocrHeight: number,
+  appliedCrop: CropRect,
+): WordBox[] {
+  if (!blocks || blocks.length === 0 || ocrWidth <= 0 || ocrHeight <= 0) {
+    return [];
+  }
+
+  const words: WordBox[] = [];
+  let index = 0;
+
+  for (const block of blocks) {
+    if (!block.paragraphs) continue;
+    for (const paragraph of block.paragraphs) {
+      if (!paragraph.lines) continue;
+      for (const line of paragraph.lines) {
+        if (!line.words) continue;
+        for (const word of line.words) {
+          const text = (word.text ?? '').trim();
+          if (!text || !word.bbox) continue;
+
+          const x0 = Math.max(0, Math.min(ocrWidth, word.bbox.x0));
+          const y0 = Math.max(0, Math.min(ocrHeight, word.bbox.y0));
+          const x1 = Math.max(x0, Math.min(ocrWidth, word.bbox.x1));
+          const y1 = Math.max(y0, Math.min(ocrHeight, word.bbox.y1));
+
+          const relX = x0 / ocrWidth;
+          const relY = y0 / ocrHeight;
+          const relW = (x1 - x0) / ocrWidth;
+          const relH = (y1 - y0) / ocrHeight;
+
+          if (relW <= 0.001 || relH <= 0.001) continue;
+
+          words.push({
+            id: `w-${index++}`,
+            text,
+            confidence: Math.max(0, Math.min(100, Math.round(word.confidence ?? 0))),
+            x: appliedCrop.x + relX * appliedCrop.width,
+            y: appliedCrop.y + relY * appliedCrop.height,
+            width: relW * appliedCrop.width,
+            height: relH * appliedCrop.height,
+          });
+        }
+      }
+    }
+  }
+
+  return words;
+}
 
 class OcrEngine {
   private worker: Worker | null = null;
@@ -40,8 +94,8 @@ class OcrEngine {
     });
   };
 
-  private async ensureWorker(lang: string, jobId: number): Promise<Worker> {
-    if (this.worker && this.workerLang === lang) {
+  private async ensureWorker(langKey: string, jobId: number): Promise<Worker> {
+    if (this.worker && this.workerLang === langKey) {
       return this.worker;
     }
 
@@ -56,7 +110,7 @@ class OcrEngine {
       throw new OcrCancelledError();
     }
 
-    const nextWorker = await createWorker(lang, 1, {
+    const nextWorker = await createWorker(langKey, 1, {
       logger: this.handleLogger,
     });
 
@@ -66,30 +120,33 @@ class OcrEngine {
     }
 
     this.worker = nextWorker;
-    this.workerLang = lang;
+    this.workerLang = langKey;
     return nextWorker;
   }
 
   async recognize(
     image: LoadedImage,
-    lang: string,
+    langCodes: string[],
     preprocess: PreprocessOptions,
     onProgress: ProgressCallback,
   ): Promise<ExtractionResult> {
+    const normalizedCodes = normalizeLanguageCodes(langCodes);
+    const langKey = normalizedCodes.join('+');
     const jobId = ++this.activeJobId;
     const startTime = performance.now();
     this.activeProgressHandler = onProgress;
 
     try {
+      const hasTransform =
+        preprocess.enhanceContrast || preprocess.rotation !== 0 || preprocess.crop !== null;
+
       onProgress({
         status: 'preparing',
-        stageLabel: preprocess.enhanceContrast || preprocess.rotation !== 0
-          ? 'Preparing image'
-          : 'Loading image',
+        stageLabel: hasTransform ? 'Preparing image' : 'Loading image',
         percent: 5,
       });
 
-      const source = await prepareImageForOcr(image, preprocess);
+      const prepared = await prepareImageForOcr(image, preprocess);
       if (jobId !== this.activeJobId) {
         throw new OcrCancelledError();
       }
@@ -97,16 +154,21 @@ class OcrEngine {
       onProgress({
         status: 'loading',
         stageLabel:
-          this.workerLang === lang ? 'Engine ready' : 'Downloading language model',
-        percent: this.workerLang === lang ? 15 : 10,
+          this.workerLang === langKey ? 'Engine ready' : 'Downloading language model',
+        percent: this.workerLang === langKey ? 15 : 10,
       });
 
-      const worker = await this.ensureWorker(lang, jobId);
+      const worker = await this.ensureWorker(langKey, jobId);
       if (jobId !== this.activeJobId) {
         throw new OcrCancelledError();
       }
 
-      const result = await worker.recognize(source);
+      const result = await worker.recognize(
+        prepared.source,
+        {},
+        { text: true, blocks: true },
+      );
+
       if (jobId !== this.activeJobId) {
         throw new OcrCancelledError();
       }
@@ -116,6 +178,12 @@ class OcrEngine {
       const confidence = Math.max(
         0,
         Math.min(100, Math.round(result.data.confidence ?? 0)),
+      );
+      const words = extractNormalizedWords(
+        result.data.blocks,
+        prepared.width,
+        prepared.height,
+        prepared.appliedCrop,
       );
 
       onProgress({
@@ -128,7 +196,10 @@ class OcrEngine {
         text: cleanedText,
         confidence,
         durationMs,
-        language: lang,
+        language: langKey,
+        words,
+        ocrWidth: prepared.width,
+        ocrHeight: prepared.height,
       };
     } catch (error) {
       if (error instanceof OcrCancelledError || jobId !== this.activeJobId) {
@@ -142,12 +213,12 @@ class OcrEngine {
 
       if (message.toLowerCase().includes('network') || message.toLowerCase().includes('fetch')) {
         throw new Error(
-          'Could not download the language model. Check your internet connection and try again.',
+          'Could not download the selected language model. Check your internet connection and try again.',
         );
       }
 
       throw new Error(
-        `Text extraction failed (${message}). Try rotating the image or enabling Enhance Contrast.`,
+        `Text extraction failed (${message}). Try rotating, cropping closer to text, or enabling Enhance Contrast.`,
       );
     } finally {
       if (jobId === this.activeJobId) {

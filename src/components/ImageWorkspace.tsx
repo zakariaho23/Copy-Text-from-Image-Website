@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { DragEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
-  Check,
   Contrast,
   Crop,
+  Eye,
+  EyeOff,
   ImagePlus,
   Maximize2,
   Minimize2,
@@ -13,28 +14,42 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { CropRegion, LoadedImage, RotationDegrees } from '../types/ocr';
+import { LOW_CONFIDENCE_THRESHOLD, MEDIUM_CONFIDENCE_THRESHOLD } from '../config/ocr';
+import type { CropRect, LoadedImage, RotationDegrees, WordBox } from '../types/ocr';
+import { clampCropRect, renderRotatedPreviewUrl } from '../services/imageProcessor';
 import { formatBytes } from '../services/textUtils';
-import { isEffectiveCrop, renderPreviewObjectUrl } from '../services/imageProcessor';
-import { CropOverlay } from './CropOverlay';
+
+type DragMode =
+  | { type: 'create'; startX: number; startY: number }
+  | { type: 'move'; startX: number; startY: number; initial: CropRect }
+  | {
+      type: 'resize';
+      corner: 'nw' | 'ne' | 'sw' | 'se';
+      startX: number;
+      startY: number;
+      initial: CropRect;
+    };
 
 interface ImageWorkspaceProps {
   image: LoadedImage | null;
   rotation: RotationDegrees;
   enhanceContrast: boolean;
-  crop: CropRegion | null;
-  isCropping: boolean;
+  crop: CropRect | null;
+  cropMode: boolean;
+  words: WordBox[];
+  showOverlay: boolean;
+  overlayLowOnly: boolean;
   isBusy: boolean;
-  onSelectFile: (file: File) => void;
+  onSelectFiles: (files: File[]) => void;
   onTriggerUpload: () => void;
   onClearImage: () => void;
   onRotateLeft: () => void;
   onRotateRight: () => void;
   onToggleContrast: () => void;
-  onStartCrop: () => void;
-  onCropChange: (next: CropRegion) => void;
-  onFinishCrop: () => void;
-  onResetCrop: () => void;
+  onCropChange: (nextCrop: CropRect | null) => void;
+  onToggleCropMode: () => void;
+  onToggleOverlay: () => void;
+  onToggleOverlayFilter: () => void;
 }
 
 export function ImageWorkspace({
@@ -42,83 +57,227 @@ export function ImageWorkspace({
   rotation,
   enhanceContrast,
   crop,
-  isCropping,
+  cropMode,
+  words,
+  showOverlay,
+  overlayLowOnly,
   isBusy,
-  onSelectFile,
+  onSelectFiles,
   onTriggerUpload,
   onClearImage,
   onRotateLeft,
   onRotateRight,
   onToggleContrast,
-  onStartCrop,
   onCropChange,
-  onFinishCrop,
-  onResetCrop,
+  onToggleCropMode,
+  onToggleOverlay,
+  onToggleOverlayFilter,
 }: ImageWorkspaceProps) {
-  const [isDragging, setIsDragging] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [zoomed, setZoomed] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    url: string;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [hoveredWord, setHoveredWord] = useState<WordBox | null>(null);
+  const [dragMode, setDragMode] = useState<DragMode | null>(null);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  // Render an actually-rotated preview URL so crop and SVG word boxes align without CSS matrix drift
   useEffect(() => {
-    let active = true;
-    let createdUrl: string | null = null;
-
     if (!image) {
-      setPreviewUrl(null);
+      setPreview(null);
       return;
     }
 
-    const activeCrop = isCropping ? null : crop;
-    if (rotation === 0 && !isEffectiveCrop(activeCrop)) {
-      setPreviewUrl(null);
+    let cancelled = false;
+    let generatedUrl: string | null = null;
+
+    if (rotation === 0) {
+      setPreview({
+        url: image.objectUrl,
+        width: image.width,
+        height: image.height,
+      });
       return;
     }
 
-    void renderPreviewObjectUrl(image, rotation, activeCrop).then((url) => {
-      if (!active) {
-        if (url) URL.revokeObjectURL(url);
+    void renderRotatedPreviewUrl(image, rotation).then((result) => {
+      if (cancelled) {
+        if (result.isGenerated) URL.revokeObjectURL(result.url);
         return;
       }
-      createdUrl = url;
-      setPreviewUrl(url);
+      if (result.isGenerated) {
+        generatedUrl = result.url;
+      }
+      setPreview({
+        url: result.url,
+        width: result.width,
+        height: result.height,
+      });
     });
 
     return () => {
-      active = false;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
+      cancelled = true;
+      if (generatedUrl) {
+        URL.revokeObjectURL(generatedUrl);
       }
     };
-  }, [crop, image, isCropping, rotation]);
+  }, [image, rotation]);
 
-  const hasCrop = isEffectiveCrop(crop);
+  useEffect(() => {
+    setHoveredWord(null);
+  }, [image?.id, rotation, showOverlay, overlayLowOnly]);
+
+  const getNormalizedPoint = (clientX: number, clientY: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!cropMode || isBusy || event.button !== 0) return;
+    const pt = getNormalizedPoint(event.clientX, event.clientY);
+    if (!pt) return;
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    setDragMode({ type: 'create', startX: pt.x, startY: pt.y });
+  };
+
+  const handleCropBodyPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!cropMode || !crop || isBusy || event.button !== 0) return;
+    const pt = getNormalizedPoint(event.clientX, event.clientY);
+    if (!pt) return;
+
+    event.stopPropagation();
+    event.preventDefault();
+    stageRef.current?.setPointerCapture(event.pointerId);
+    setDragMode({ type: 'move', startX: pt.x, startY: pt.y, initial: crop });
+  };
+
+  const handleResizePointerDown = (
+    corner: 'nw' | 'ne' | 'sw' | 'se',
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!cropMode || !crop || isBusy || event.button !== 0) return;
+    const pt = getNormalizedPoint(event.clientX, event.clientY);
+    if (!pt) return;
+
+    event.stopPropagation();
+    event.preventDefault();
+    stageRef.current?.setPointerCapture(event.pointerId);
+    setDragMode({ type: 'resize', corner, startX: pt.x, startY: pt.y, initial: crop });
+  };
+
+  const handleStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragMode) return;
+    const pt = getNormalizedPoint(event.clientX, event.clientY);
+    if (!pt) return;
+
+    if (dragMode.type === 'create') {
+      const x = Math.min(dragMode.startX, pt.x);
+      const y = Math.min(dragMode.startY, pt.y);
+      const width = Math.abs(pt.x - dragMode.startX);
+      const height = Math.abs(pt.y - dragMode.startY);
+      if (width > 0.015 && height > 0.015) {
+        onCropChange(clampCropRect({ x, y, width, height }));
+      }
+      return;
+    }
+
+    if (dragMode.type === 'move') {
+      const dx = pt.x - dragMode.startX;
+      const dy = pt.y - dragMode.startY;
+      const nextX = Math.max(0, Math.min(1 - dragMode.initial.width, dragMode.initial.x + dx));
+      const nextY = Math.max(0, Math.min(1 - dragMode.initial.height, dragMode.initial.y + dy));
+      onCropChange({
+        x: nextX,
+        y: nextY,
+        width: dragMode.initial.width,
+        height: dragMode.initial.height,
+      });
+      return;
+    }
+
+    const { initial, corner } = dragMode;
+    let x0 = initial.x;
+    let y0 = initial.y;
+    let x1 = initial.x + initial.width;
+    let y1 = initial.y + initial.height;
+    const minSize = 0.03;
+
+    if (corner === 'nw' || corner === 'sw') {
+      x0 = Math.max(0, Math.min(x1 - minSize, pt.x));
+    }
+    if (corner === 'ne' || corner === 'se') {
+      x1 = Math.min(1, Math.max(x0 + minSize, pt.x));
+    }
+    if (corner === 'nw' || corner === 'ne') {
+      y0 = Math.max(0, Math.min(y1 - minSize, pt.y));
+    }
+    if (corner === 'sw' || corner === 'se') {
+      y1 = Math.min(1, Math.max(y0 + minSize, pt.y));
+    }
+
+    onCropChange({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+  };
+
+  const handleStagePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragMode) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDragMode(null);
+  };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!isDragging) setIsDragging(true);
+    if (!isDraggingFile) setIsDraggingFile(true);
   };
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-    setIsDragging(false);
+    setIsDraggingFile(false);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    setIsDragging(false);
+    setIsDraggingFile(false);
 
-    const droppedFile = event.dataTransfer.files?.[0];
-    if (droppedFile) {
+    const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
       setZoomed(false);
-      onSelectFile(droppedFile);
+      onSelectFiles(droppedFiles);
     }
   };
 
-  const displayUrl = previewUrl ?? image?.objectUrl ?? '';
+  const visibleWords = showOverlay
+    ? overlayLowOnly
+      ? words.filter((w) => w.confidence < LOW_CONFIDENCE_THRESHOLD)
+      : words
+    : [];
+
+  const lowConfidenceCount = words.filter(
+    (w) => w.confidence < LOW_CONFIDENCE_THRESHOLD,
+  ).length;
+
+  const cropPixelDims =
+    crop && preview
+      ? {
+          w: Math.max(1, Math.round(crop.width * preview.width)),
+          h: Math.max(1, Math.round(crop.height * preview.height)),
+        }
+      : null;
 
   return (
     <section
@@ -126,26 +285,27 @@ export function ImageWorkspace({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-75 flex-col overflow-hidden rounded-2xl border bg-white shadow-xs transition-colors duration-150 sm:min-h-105 lg:min-h-150 ${
-        isDragging ? 'border-brand-bright bg-orange-50/30 ring-2 ring-orange-200' : 'border-slate-200'
+      className={`flex min-h-[420px] flex-col rounded-xl border bg-white transition-colors duration-150 lg:min-h-[600px] dark:bg-slate-900 ${
+        isDraggingFile
+          ? 'border-blue-500 bg-blue-50/30 dark:border-blue-500 dark:bg-blue-950/20'
+          : 'border-slate-200 dark:border-slate-800'
       }`}
     >
       {/* Pane Header */}
-      <div className="flex h-12 items-center justify-between gap-4 border-b border-slate-200 bg-slate-50/70 px-4">
+      <div className="flex h-12 items-center justify-between gap-3 border-b border-slate-200 px-4 dark:border-slate-800">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-brand-bright shrink-0" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-navy whitespace-nowrap shrink-0">
+          <h2 className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
             Source Image
           </h2>
           {image && (
-            <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-500 sm:flex">
+            <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
               <span aria-hidden="true">·</span>
-              <span className="truncate font-medium text-slate-700" title={image.name}>
+              <span className="truncate font-medium text-slate-700 dark:text-slate-200" title={image.name}>
                 {image.name}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
-                {image.width}×{image.height}
+                {preview?.width ?? image.width}×{preview?.height ?? image.height}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
@@ -161,10 +321,10 @@ export function ImageWorkspace({
               type="button"
               onClick={onTriggerUpload}
               disabled={isBusy}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Replace</span>
+              <span>Add / Replace</span>
             </button>
             <button
               type="button"
@@ -173,8 +333,8 @@ export function ImageWorkspace({
                 onClearImage();
               }}
               disabled={isBusy}
-              aria-label="Remove image"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-red-50 hover:text-red-600 disabled:pointer-events-none disabled:opacity-45"
+              aria-label="Remove current image"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-red-50 hover:text-red-600 disabled:pointer-events-none disabled:opacity-45 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -183,207 +343,389 @@ export function ImageWorkspace({
       </div>
 
       {/* Main Canvas Area */}
-      {!image ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-4 text-center sm:p-8">
+      {!image || !preview ? (
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <button
             type="button"
             onClick={onTriggerUpload}
-            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-8 transition-colors duration-150 sm:px-6 sm:py-12 ${
-              isDragging
-                ? 'border-brand-bright bg-orange-50/70'
-                : 'border-slate-300 bg-canvas hover:border-brand-bright hover:bg-orange-50/30'
+            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 transition-colors duration-150 ${
+              isDraggingFile
+                ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/30'
+                : 'border-slate-300 bg-[#F8F9FB] hover:border-blue-400 hover:bg-blue-50/20 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-blue-500 dark:hover:bg-blue-950/20'
             }`}
           >
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-slate-200 bg-white text-navy-muted shadow-2xs transition-colors duration-150 group-hover:border-orange-200 group-hover:bg-orange-50 group-hover:text-brand sm:mb-4">
+            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:group-hover:border-blue-700 dark:group-hover:text-blue-400">
               <ImagePlus className="h-5 w-5" aria-hidden="true" />
             </div>
-            <p className="font-display text-sm font-semibold text-navy sm:text-base">
-              {isDragging ? 'Drop image to load' : 'Tap to choose an image or drop it here'}
+            <p className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              {isDraggingFile ? 'Drop images to load' : 'Drop images or click to browse'}
             </p>
-            <p className="mt-1.5 text-xs text-navy-muted sm:text-sm">
-              <span className="sm:hidden">Supports photos, screenshots, and gallery images</span>
-              <span className="hidden sm:inline">
-                You can also paste a screenshot anywhere with{' '}
-                <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-navy">Ctrl+V</kbd>
-              </span>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+              Upload one or multiple images, or paste with{' '}
+              <kbd className="font-mono text-xs font-medium text-slate-800 dark:text-slate-100">
+                Ctrl+V
+              </kbd>
             </p>
-            <p className="mt-4 font-mono text-[11px] text-slate-500 tabular-nums sm:mt-5 sm:text-xs">
-              PNG · JPG · WebP · BMP · GIF · Max 25 MB
+            <p className="mt-5 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              PNG · JPG · WebP · BMP · GIF · Max 25 MB each
             </p>
           </button>
         </div>
       ) : (
         <>
+          {/* Overlay / Crop Contextual Bar */}
+          {(cropMode || (showOverlay && words.length > 0)) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#F8F9FB] px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/50">
+              {cropMode ? (
+                <>
+                  <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                    <Crop className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <span>
+                      {cropPixelDims
+                        ? `Crop selected: ${cropPixelDims.w}×${cropPixelDims.h} px`
+                        : 'Drag across the image to select a text region'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {crop && (
+                      <button
+                        type="button"
+                        onClick={() => onCropChange(null)}
+                        className="font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onToggleCropMode}
+                      className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-block h-2.5 w-2.5 rounded-xs border border-red-500 bg-red-500/20" aria-hidden="true" />
+                      <span>
+                        Low (&lt;{LOW_CONFIDENCE_THRESHOLD}%){' '}
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {lowConfidenceCount}
+                        </span>
+                      </span>
+                    </span>
+                    {!overlayLowOnly && (
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-block h-2.5 w-2.5 rounded-xs border border-amber-500 bg-amber-500/20" aria-hidden="true" />
+                          <span>Medium</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-block h-2.5 w-2.5 rounded-xs border border-emerald-500 bg-emerald-500/15" aria-hidden="true" />
+                          <span>High (≥{MEDIUM_CONFIDENCE_THRESHOLD}%)</span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!overlayLowOnly) onToggleOverlayFilter();
+                      }}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        overlayLowOnly
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      Flagged Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (overlayLowOnly) onToggleOverlayFilter();
+                      }}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        !overlayLowOnly
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      All Words
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Image Stage */}
           <div
-            className={`relative flex flex-1 items-center justify-center bg-surface-subtle/75 p-3 sm:p-6 ${
-              zoomed && !isCropping ? 'overflow-auto' : 'overflow-hidden'
+            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/80 p-4 sm:p-6 dark:bg-[#0B1120]/90 ${
+              zoomed ? 'overflow-auto' : 'overflow-hidden'
             }`}
           >
-            <div className="relative inline-block max-w-full">
+            <div
+              ref={stageRef}
+              onPointerDown={handleStagePointerDown}
+              onPointerMove={handleStagePointerMove}
+              onPointerUp={handleStagePointerUp}
+              onPointerCancel={handleStagePointerUp}
+              className={`relative inline-block select-none leading-none ${
+                cropMode ? 'cursor-crosshair touch-none' : ''
+              }`}
+            >
               <img
-                src={displayUrl}
+                src={preview.url}
                 alt={`Uploaded source: ${image.name}`}
                 draggable={false}
-                className={`block rounded border border-slate-200/80 bg-white select-none ${
-                  zoomed && !isCropping
-                    ? 'max-w-none'
-                    : 'max-h-85 max-w-full object-contain sm:max-h-115'
+                className={`block rounded border border-slate-200/80 bg-white dark:border-slate-700 ${
+                  zoomed ? 'max-w-none' : 'max-h-[470px] max-w-full object-contain'
                 }`}
                 style={{
                   filter: enhanceContrast ? 'grayscale(100%) contrast(1.28)' : 'none',
                 }}
               />
 
-              {isCropping && crop && (
-                <CropOverlay
-                  crop={crop}
-                  onChange={onCropChange}
-                  disabled={isBusy}
+              {/* Word Confidence Overlay Boxes */}
+              {!cropMode && showOverlay && visibleWords.length > 0 && (
+                <div className="pointer-events-none absolute inset-0">
+                  {visibleWords.map((word) => {
+                    const isLow = word.confidence < LOW_CONFIDENCE_THRESHOLD;
+                    const isMedium =
+                      word.confidence >= LOW_CONFIDENCE_THRESHOLD &&
+                      word.confidence < MEDIUM_CONFIDENCE_THRESHOLD;
+
+                    const boxStyle = isLow
+                      ? 'border-red-500 bg-red-500/20 hover:bg-red-500/35'
+                      : isMedium
+                        ? 'border-amber-500 bg-amber-500/18 hover:bg-amber-500/30'
+                        : 'border-emerald-500/70 bg-emerald-500/10 hover:bg-emerald-500/25';
+
+                    return (
+                      <div
+                        key={word.id}
+                        role="img"
+                        aria-label={`${word.text}: ${word.confidence}% confidence`}
+                        onMouseEnter={() => setHoveredWord(word)}
+                        onMouseLeave={() =>
+                          setHoveredWord((curr) => (curr?.id === word.id ? null : curr))
+                        }
+                        onClick={() => setHoveredWord(word)}
+                        className={`pointer-events-auto absolute cursor-help rounded-[2px] border transition-colors duration-100 ${boxStyle}`}
+                        style={{
+                          left: `${word.x * 100}%`,
+                          top: `${word.y * 100}%`,
+                          width: `${word.width * 100}%`,
+                          height: `${word.height * 100}%`,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Saved Crop Frame (subtle preview when NOT actively editing crop) */}
+              {!cropMode && crop && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute border border-dashed border-blue-500 bg-blue-500/5"
+                  style={{
+                    left: `${crop.x * 100}%`,
+                    top: `${crop.y * 100}%`,
+                    width: `${crop.width * 100}%`,
+                    height: `${crop.height * 100}%`,
+                    boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.28)',
+                  }}
                 />
+              )}
+
+              {/* Interactive Crop Box */}
+              {cropMode && crop && (
+                <div
+                  onPointerDown={handleCropBodyPointerDown}
+                  className="absolute cursor-move border-2 border-blue-500 bg-transparent"
+                  style={{
+                    left: `${crop.x * 100}%`,
+                    top: `${crop.y * 100}%`,
+                    width: `${crop.width * 100}%`,
+                    height: `${crop.height * 100}%`,
+                    boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.45)',
+                  }}
+                >
+                  {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                    const posClass =
+                      corner === 'nw'
+                        ? '-left-1.5 -top-1.5 cursor-nwse-resize'
+                        : corner === 'ne'
+                          ? '-right-1.5 -top-1.5 cursor-nesw-resize'
+                          : corner === 'sw'
+                            ? '-left-1.5 -bottom-1.5 cursor-nesw-resize'
+                            : '-right-1.5 -bottom-1.5 cursor-nwse-resize';
+
+                    return (
+                      <div
+                        key={corner}
+                        onPointerDown={(e) => handleResizePointerDown(corner, e)}
+                        className={`absolute h-3 w-3 rounded-xs border border-blue-600 bg-white shadow-xs ${posClass}`}
+                      />
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {isDragging && (
-              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-bright bg-white/90">
-                <span className="font-display text-sm font-semibold text-brand">
-                  Drop to replace current image
+            {/* Hovered Word Confidence Readout */}
+            {!cropMode && showOverlay && hoveredWord && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-xs shadow-md backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/95">
+                <span className="font-medium text-slate-900 dark:text-slate-100">
+                  “{hoveredWord.text}”
+                </span>
+                <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`font-mono font-medium tabular-nums ${
+                    hoveredWord.confidence < LOW_CONFIDENCE_THRESHOLD
+                      ? 'text-red-600 dark:text-red-400'
+                      : hoveredWord.confidence < MEDIUM_CONFIDENCE_THRESHOLD
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {hoveredWord.confidence}% confidence
+                </span>
+              </div>
+            )}
+
+            {isDraggingFile && (
+              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-white/90 dark:bg-slate-900/90">
+                <span className="font-display text-sm font-semibold text-blue-700 dark:text-blue-400">
+                  Drop to add images to queue
                 </span>
               </div>
             )}
           </div>
 
           {/* Mobile file metadata */}
-          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 sm:hidden">
-            <span className="truncate font-medium text-slate-700">{image.name}</span>
+          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 sm:hidden dark:border-slate-800 dark:text-slate-400">
+            <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+              {image.name}
+            </span>
             <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
-              {image.width}×{image.height} · {formatBytes(image.size)}
+              {preview.width}×{preview.height} · {formatBytes(image.size)}
             </span>
           </div>
 
-          {/* Pre-OCR Controls */}
-          {isCropping ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-orange-200 bg-orange-50/70 px-3 py-2.5 sm:px-4">
-              <span className="text-xs font-medium text-navy">
-                Drag box or handles to select text region
-              </span>
-              <div className="flex items-center gap-2 ml-auto">
+          {/* Pre-OCR & Review Controls Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2.5 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={onRotateLeft}
+                disabled={isBusy}
+                title="Rotate 90° counter-clockwise"
+                className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>Rotate L</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRotateRight}
+                disabled={isBusy}
+                title="Rotate 90° clockwise"
+                className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <RotateCw className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>Rotate R</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleCropMode}
+                disabled={isBusy}
+                title="Crop region before running OCR"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                  cropMode || crop
+                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Crop className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{cropMode ? 'Cropping' : crop ? 'Crop Set' : 'Crop'}</span>
+              </button>
+              {crop && !cropMode && !isBusy && (
                 <button
                   type="button"
-                  onClick={onResetCrop}
-                  disabled={isBusy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
+                  onClick={() => onCropChange(null)}
+                  aria-label="Clear crop region"
+                  title="Clear crop"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
-                  <X className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  <span>Reset</span>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  onClick={onFinishCrop}
-                  disabled={isBusy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-medium text-white shadow-2xs transition-colors duration-150 hover:bg-brand-bright disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0"
-                >
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Apply Crop</span>
-                </button>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/40 px-3 py-2.5 sm:px-4">
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onRotateLeft}
-                  disabled={isBusy}
-                  title="Rotate 90° counter-clockwise"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  <span className="hidden sm:inline">Rotate L</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onRotateRight}
-                  disabled={isBusy}
-                  title="Rotate 90° clockwise"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-navy-muted transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:px-2.5 whitespace-nowrap shrink-0"
-                >
-                  <RotateCw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  <span className="hidden sm:inline">Rotate R</span>
-                </button>
-                {rotation !== 0 && (
-                  <span className="pl-0.5 font-mono text-xs text-slate-500 tabular-nums">
-                    {rotation}°
-                  </span>
-                )}
-              </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex items-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoomed(false);
-                      onStartCrop();
-                    }}
-                    disabled={isBusy}
-                    title={hasCrop ? 'Edit crop region' : 'Crop image region before OCR'}
-                    className={`inline-flex h-9 items-center gap-1.5 border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
-                      hasCrop
-                        ? 'rounded-l-lg border-orange-200 bg-orange-50 text-brand hover:bg-orange-100/70'
-                        : 'rounded-lg border-slate-200 bg-white text-navy-muted hover:border-slate-300 hover:bg-slate-50 hover:text-navy'
-                    }`}
-                  >
-                    <Crop className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{hasCrop ? 'Edit Crop' : 'Crop'}</span>
-                  </button>
-                  {hasCrop && (
-                    <button
-                      type="button"
-                      onClick={onResetCrop}
-                      disabled={isBusy}
-                      aria-label="Clear crop region"
-                      title="Reset crop to full image"
-                      className="inline-flex h-9 w-8 items-center justify-center rounded-r-lg border border-l-0 border-orange-200 bg-orange-50 text-brand transition-colors duration-150 hover:bg-orange-100 hover:text-orange-800 disabled:pointer-events-none disabled:opacity-45 sm:h-8 sm:w-7"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
+            <div className="flex flex-wrap items-center gap-1.5">
+              {words.length > 0 && (
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={enhanceContrast}
-                  onClick={onToggleContrast}
-                  disabled={isBusy}
-                  title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 sm:h-8 whitespace-nowrap shrink-0 ${
-                    enhanceContrast
-                      ? 'border-orange-200 bg-orange-50 text-brand'
-                      : 'border-slate-200 bg-white text-navy-muted hover:border-slate-300 hover:bg-slate-50 hover:text-navy'
+                  onClick={onToggleOverlay}
+                  disabled={cropMode}
+                  title="Toggle word confidence overlay boxes"
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                    showOverlay
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                   }`}
                 >
-                  <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="sm:hidden">Contrast</span>
-                  <span className="hidden sm:inline">Enhance Contrast</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setZoomed((prev) => !prev)}
-                  aria-label={zoomed ? 'Fit image to frame' : 'Inspect image at full size'}
-                  title={zoomed ? 'Fit to frame' : 'Inspect full size'}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 sm:h-8 sm:w-8"
-                >
-                  {zoomed ? (
-                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {showOverlay ? (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
-                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
+                  <span>Overlays</span>
                 </button>
-              </div>
+              )}
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enhanceContrast}
+                onClick={onToggleContrast}
+                disabled={isBusy}
+                title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                  enhanceContrast
+                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Contrast</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setZoomed((prev) => !prev)}
+                aria-label={zoomed ? 'Fit image to frame' : 'Inspect image at full size'}
+                title={zoomed ? 'Fit to frame' : 'Inspect full size'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                {zoomed ? (
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
             </div>
-          )}
+          </div>
         </>
       )}
     </section>

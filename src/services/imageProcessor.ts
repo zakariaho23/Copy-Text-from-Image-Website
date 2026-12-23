@@ -3,7 +3,13 @@ import {
   MAX_FILE_SIZE_BYTES,
   MAX_OCR_DIMENSION_PX,
 } from '../config/ocr';
-import type { CropRegion, LoadedImage, PreprocessOptions, RotationDegrees } from '../types/ocr';
+import type {
+  CropRect,
+  LoadedImage,
+  PreparedImage,
+  PreprocessOptions,
+  RotationDegrees,
+} from '../types/ocr';
 
 export class ImageValidationError extends Error {
   constructor(message: string) {
@@ -80,170 +86,205 @@ export async function createLoadedImage(file: File): Promise<LoadedImage> {
   }
 }
 
-const MAX_CANVAS_AREA = 12_000_000;
+const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
 
-export function isEffectiveCrop(crop?: CropRegion | null): crop is CropRegion {
-  if (!crop) return false;
-  return (
-    crop.x > 0.002 ||
-    crop.y > 0.002 ||
-    crop.width < 0.998 ||
-    crop.height < 0.998
-  );
+export function clampCropRect(rect: CropRect): CropRect {
+  const x = Math.max(0, Math.min(1, rect.x));
+  const y = Math.max(0, Math.min(1, rect.y));
+  const width = Math.max(0.01, Math.min(1 - x, rect.width));
+  const height = Math.max(0.01, Math.min(1 - y, rect.height));
+  return { x, y, width, height };
 }
 
 /**
- * Shared helper that draws the rotated + cropped region of an image onto a canvas
- * at the requested maximum output dimension.
+ * Generates an actually-rotated object URL for accurate crop and SVG word overlay alignment.
+ * Caller is responsible for revoking the returned URL when no longer needed.
  */
-async function drawTransformedCanvas(
+export async function renderRotatedPreviewUrl(
   loaded: LoadedImage,
   rotation: RotationDegrees,
-  crop: CropRegion | null | undefined,
-  maxOutputDim: number,
-  willReadFrequently = false,
-): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null> {
-  const img = await loadHtmlImage(loaded.objectUrl);
-  const isQuarterTurn = rotation === 90 || rotation === 270;
-  const rotW = isQuarterTurn ? loaded.height : loaded.width;
-  const rotH = isQuarterTurn ? loaded.width : loaded.height;
-
-  const activeCrop = isEffectiveCrop(crop)
-    ? crop
-    : { x: 0, y: 0, width: 1, height: 1 };
-  const sx = Math.max(0, Math.round(activeCrop.x * rotW));
-  const sy = Math.max(0, Math.round(activeCrop.y * rotH));
-  const sw = Math.max(1, Math.min(rotW - sx, Math.round(activeCrop.width * rotW)));
-  const sh = Math.max(1, Math.min(rotH - sy, Math.round(activeCrop.height * rotH)));
-
-  const outScale =
-    sw > maxOutputDim || sh > maxOutputDim
-      ? Math.min(maxOutputDim / sw, maxOutputDim / sh)
-      : 1;
-  const outW = Math.max(1, Math.round(sw * outScale));
-  const outH = Math.max(1, Math.round(sh * outScale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d', { willReadFrequently });
-  if (!ctx) return null;
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, outW, outH);
-
+): Promise<{ url: string; width: number; height: number; isGenerated: boolean }> {
   if (rotation === 0) {
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
-    return { canvas, ctx };
+    return {
+      url: loaded.objectUrl,
+      width: loaded.width,
+      height: loaded.height,
+      isGenerated: false,
+    };
   }
 
-  const areaScale =
-    rotW * rotH > MAX_CANVAS_AREA ? Math.sqrt(MAX_CANVAS_AREA / (rotW * rotH)) : 1;
-  const tmpW = Math.max(1, Math.round(rotW * areaScale));
-  const tmpH = Math.max(1, Math.round(rotH * areaScale));
-  const drawW = Math.max(1, Math.round(loaded.width * areaScale));
-  const drawH = Math.max(1, Math.round(loaded.height * areaScale));
+  const img = await loadHtmlImage(loaded.objectUrl);
+  const maxPreview = 2000;
+  const scale = Math.min(1, maxPreview / Math.max(loaded.width, loaded.height));
+  const sw = Math.max(1, Math.round(loaded.width * scale));
+  const sh = Math.max(1, Math.round(loaded.height * scale));
+  const quarter = rotation === 90 || rotation === 270;
 
-  const rotCanvas = document.createElement('canvas');
-  rotCanvas.width = tmpW;
-  rotCanvas.height = tmpH;
-  const rotCtx = rotCanvas.getContext('2d');
-  if (!rotCtx) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = quarter ? sh : sw;
+  canvas.height = quarter ? sw : sh;
 
-  rotCtx.fillStyle = '#ffffff';
-  rotCtx.fillRect(0, 0, tmpW, tmpH);
-  rotCtx.save();
-  rotCtx.translate(tmpW / 2, tmpH / 2);
-  rotCtx.rotate((rotation * Math.PI) / 180);
-  rotCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-  rotCtx.restore();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      url: loaded.objectUrl,
+      width: loaded.width,
+      height: loaded.height,
+      isGenerated: false,
+    };
+  }
 
-  ctx.drawImage(
-    rotCanvas,
-    sx * areaScale,
-    sy * areaScale,
-    sw * areaScale,
-    sh * areaScale,
-    0,
-    0,
-    outW,
-    outH,
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/png'),
   );
+  if (!blob) {
+    return {
+      url: loaded.objectUrl,
+      width: loaded.width,
+      height: loaded.height,
+      isGenerated: false,
+    };
+  }
 
-  return { canvas, ctx };
+  const rotatedWidth = quarter ? loaded.height : loaded.width;
+  const rotatedHeight = quarter ? loaded.width : loaded.height;
+
+  return {
+    url: URL.createObjectURL(blob),
+    width: rotatedWidth,
+    height: rotatedHeight,
+    isGenerated: true,
+  };
 }
 
 /**
- * Produces an OCR-ready source. Returns the original Blob directly when no rotation,
- * crop, contrast enhancement, or downscaling is needed (zero extra memory/CPU overhead).
+ * Produces an OCR-ready image source along with exact pixel dimensions and the
+ * normalized crop region applied relative to the rotated image.
  */
 export async function prepareImageForOcr(
   loaded: LoadedImage,
   options: PreprocessOptions,
-): Promise<Blob | HTMLCanvasElement> {
-  const hasCrop = isEffectiveCrop(options.crop);
+): Promise<PreparedImage> {
+  const isQuarterTurn = options.rotation === 90 || options.rotation === 270;
+  const rotatedWidth = isQuarterTurn ? loaded.height : loaded.width;
+  const rotatedHeight = isQuarterTurn ? loaded.width : loaded.height;
+
+  const appliedCrop = options.crop ? clampCropRect(options.crop) : FULL_CROP;
+  const hasCrop =
+    appliedCrop.x > 0.001 ||
+    appliedCrop.y > 0.001 ||
+    appliedCrop.width < 0.999 ||
+    appliedCrop.height < 0.999;
+
   const needsDownscale =
-    !hasCrop &&
-    (loaded.width > MAX_OCR_DIMENSION_PX || loaded.height > MAX_OCR_DIMENSION_PX);
+    rotatedWidth > MAX_OCR_DIMENSION_PX || rotatedHeight > MAX_OCR_DIMENSION_PX;
   const needsTransform =
     options.rotation !== 0 || options.enhanceContrast || needsDownscale || hasCrop;
 
   if (!needsTransform) {
-    return loaded.file;
+    return {
+      source: loaded.file,
+      width: loaded.width,
+      height: loaded.height,
+      appliedCrop: FULL_CROP,
+    };
   }
 
-  const rendered = await drawTransformedCanvas(
-    loaded,
-    options.rotation,
-    options.crop,
-    MAX_OCR_DIMENSION_PX,
-    options.enhanceContrast,
-  );
-  if (!rendered) {
-    return loaded.file;
+  const img = await loadHtmlImage(loaded.objectUrl);
+
+  // First build the rotated canvas (upscale cap applies to the cropped target for sharpness)
+  const fullScale = needsDownscale
+    ? Math.min(
+        MAX_OCR_DIMENSION_PX / rotatedWidth,
+        MAX_OCR_DIMENSION_PX / rotatedHeight,
+      )
+    : 1;
+
+  // When cropping a small area from a high-res photo, keep full resolution inside the crop!
+  const sourceScale = hasCrop ? 1 : fullScale;
+  const drawW = Math.max(1, Math.round(loaded.width * sourceScale));
+  const drawH = Math.max(1, Math.round(loaded.height * sourceScale));
+  const rotCanvasW = isQuarterTurn ? drawH : drawW;
+  const rotCanvasH = isQuarterTurn ? drawW : drawH;
+
+  const rotCanvas = document.createElement('canvas');
+  rotCanvas.width = rotCanvasW;
+  rotCanvas.height = rotCanvasH;
+
+  const rotCtx = rotCanvas.getContext('2d');
+  if (!rotCtx) {
+    return {
+      source: loaded.file,
+      width: loaded.width,
+      height: loaded.height,
+      appliedCrop: FULL_CROP,
+    };
   }
+
+  rotCtx.fillStyle = '#ffffff';
+  rotCtx.fillRect(0, 0, rotCanvasW, rotCanvasH);
+  rotCtx.save();
+  rotCtx.translate(rotCanvasW / 2, rotCanvasH / 2);
+  rotCtx.rotate((options.rotation * Math.PI) / 180);
+  rotCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  rotCtx.restore();
+
+  // Extract crop region (and downscale only if cropped output itself exceeds max dimension)
+  const sx = Math.round(appliedCrop.x * rotCanvasW);
+  const sy = Math.round(appliedCrop.y * rotCanvasH);
+  const sw = Math.max(1, Math.min(rotCanvasW - sx, Math.round(appliedCrop.width * rotCanvasW)));
+  const sh = Math.max(1, Math.min(rotCanvasH - sy, Math.round(appliedCrop.height * rotCanvasH)));
+
+  const cropNeedsScale = sw > MAX_OCR_DIMENSION_PX || sh > MAX_OCR_DIMENSION_PX;
+  const finalScale = cropNeedsScale
+    ? Math.min(MAX_OCR_DIMENSION_PX / sw, MAX_OCR_DIMENSION_PX / sh)
+    : 1;
+  const outW = Math.max(1, Math.round(sw * finalScale));
+  const outH = Math.max(1, Math.round(sh * finalScale));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+
+  const outCtx = outCanvas.getContext('2d', {
+    willReadFrequently: options.enhanceContrast,
+  });
+  if (!outCtx) {
+    return {
+      source: rotCanvas,
+      width: rotCanvasW,
+      height: rotCanvasH,
+      appliedCrop: FULL_CROP,
+    };
+  }
+
+  outCtx.fillStyle = '#ffffff';
+  outCtx.fillRect(0, 0, outW, outH);
+  outCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
 
   if (options.enhanceContrast) {
-    applyGrayscaleContrastStretch(rendered.ctx, rendered.canvas.width, rendered.canvas.height);
+    applyGrayscaleContrastStretch(outCtx, outW, outH);
   }
 
-  return rendered.canvas;
+  return {
+    source: outCanvas,
+    width: outW,
+    height: outH,
+    appliedCrop: {
+      x: sx / rotCanvasW,
+      y: sy / rotCanvasH,
+      width: sw / rotCanvasW,
+      height: sh / rotCanvasH,
+    },
+  };
 }
 
-/**
- * Renders a lightweight preview ObjectURL when rotation or crop is applied
- * so the displayed image matches the exact OCR orientation and region.
- */
-export async function renderPreviewObjectUrl(
-  loaded: LoadedImage,
-  rotation: RotationDegrees,
-  crop?: CropRegion | null,
-): Promise<string | null> {
-  const hasCrop = isEffectiveCrop(crop);
-  if (rotation === 0 && !hasCrop) {
-    return null;
-  }
-
-  const rendered = await drawTransformedCanvas(loaded, rotation, crop, 1800, false);
-  if (!rendered) {
-    return null;
-  }
-
-  return new Promise((resolve) => {
-    rendered.canvas.toBlob(
-      (blob) => {
-        resolve(blob ? URL.createObjectURL(blob) : null);
-      },
-      'image/jpeg',
-      0.92,
-    );
-  });
-}
-
-/**
- * Converts image pixels to luminance grayscale and stretches dynamic range
- * so faint receipts, low-contrast scans, and photos separate text cleanly.
- */
 function applyGrayscaleContrastStretch(
   ctx: CanvasRenderingContext2D,
   width: number,

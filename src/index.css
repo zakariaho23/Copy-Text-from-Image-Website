@@ -1,24 +1,13 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-brand: #EA580C;
-  --color-brand-bright: #F97316;
-  --color-navy: #1E293B;
-  --color-navy-muted: #334155;
-  --color-canvas: #F8FAFC;
-  --color-surface: #FFFFFF;
-  --color-surface-subtle: #F1F5F9;
-  --color-border: #E2E8F0;
-  --color-border-strong: #CBD5E1;
-  --color-ink: #1E293B;
-  --color-ink-secondary: #334155;
-  --color-ink-muted: #64748B;
-  --color-accent: #EA580C;
-  --color-accent-hover: #F97316;
+  --color-accent: #2563EB;
+  --color-accent-hover: #1D4ED8;
 }
 
 @layer base {
@@ -30,8 +19,6 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--color-canvas);
-    color: var(--color-ink);
   }
 
   h1,

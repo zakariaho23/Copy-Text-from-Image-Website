@@ -1,126 +1,228 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Eraser,
+  Eye,
   FileText,
   Loader2,
   ScanText,
+  Search,
   Undo2,
   WrapText,
   X,
 } from 'lucide-react';
-import { LANGUAGES, getLanguageOption } from '../config/ocr';
-import type { ExtractionProgress, TextMetrics } from '../types/ocr';
-import { formatDuration } from '../services/textUtils';
+import { LOW_CONFIDENCE_THRESHOLD, getComboDirection } from '../config/ocr';
+import type { ExportFormat, ExtractionProgress, TextMetrics } from '../types/ocr';
+import {
+  detectTextDirection,
+  findAllMatches,
+  formatDuration,
+  replaceAllMatches,
+} from '../services/textUtils';
+import { LanguageMultiSelect } from './LanguageMultiSelect';
+import { FindReplaceBar } from './FindReplaceBar';
 
 interface OutputWorkbenchProps {
-  language: string;
+  selectedLanguages: string[];
   text: string;
   metrics: TextMetrics;
   hasImage: boolean;
   progress: ExtractionProgress;
   confidence: number | null;
   durationMs: number | null;
+  lowConfidenceWordCount: number;
+  showOverlay: boolean;
   errorMessage: string | null;
   copyState: 'idle' | 'copied' | 'error';
   copyError: string | null;
-  canUndoClean: boolean;
-  onLanguageChange: (code: string) => void;
+  undoLabel: string | null;
+  completedBatchCount: number;
+  findOpen: boolean;
+  onToggleFind: (nextOpen: boolean) => void;
+  onLanguagesChange: (codes: string[]) => void;
   onTextChange: (nextText: string) => void;
+  onApplyBulkEdit: (nextText: string, label: string) => void;
+  onUndo: () => void;
   onExtract: () => void;
   onCancel: () => void;
   onCopy: () => void;
-  onDownload: () => void;
+  onExportCurrent: (format: ExportFormat) => void;
+  onExportBatch: (format: ExportFormat) => void;
   onCleanLineBreaks: () => void;
-  onUndoClean: () => void;
   onClearText: () => void;
+  onShowOverlays: () => void;
   onDismissError: () => void;
 }
 
 export function OutputWorkbench({
-  language,
+  selectedLanguages,
   text,
   metrics,
   hasImage,
   progress,
   confidence,
   durationMs,
+  lowConfidenceWordCount,
+  showOverlay,
   errorMessage,
   copyState,
   copyError,
-  canUndoClean,
-  onLanguageChange,
+  undoLabel,
+  completedBatchCount,
+  findOpen,
+  onToggleFind,
+  onLanguagesChange,
   onTextChange,
+  onApplyBulkEdit,
+  onUndo,
   onExtract,
   onCancel,
   onCopy,
-  onDownload,
+  onExportCurrent,
+  onExportBatch,
   onCleanLineBreaks,
-  onUndoClean,
   onClearText,
+  onShowOverlays,
   onDismissError,
 }: OutputWorkbenchProps) {
+  const [exportOpen, setExportOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceValue, setReplaceValue] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
   const isRunning =
     progress.status === 'preparing' ||
     progress.status === 'loading' ||
     progress.status === 'recognizing';
 
-  const currentLang = getLanguageOption(language);
-  const primaryLanguages = LANGUAGES.filter((item) => item.group === 'primary');
-  const additionalLanguages = LANGUAGES.filter((item) => item.group === 'additional');
+  const matches = useMemo(
+    () => findAllMatches(text, findQuery, caseSensitive),
+    [text, findQuery, caseSensitive],
+  );
+
+  useEffect(() => {
+    if (matches.length === 0) {
+      setActiveMatchIndex(0);
+    } else if (activeMatchIndex >= matches.length) {
+      setActiveMatchIndex(0);
+    }
+  }, [matches.length, activeMatchIndex]);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExportOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [exportOpen]);
+
+  const selectMatchInEditor = (index: number) => {
+    const match = matches[index];
+    const textarea = textareaRef.current;
+    if (!match || !textarea) return;
+    textarea.focus();
+    textarea.setSelectionRange(match.start, match.end);
+  };
+
+  const handlePrevMatch = () => {
+    if (matches.length === 0) return;
+    const nextIndex = (activeMatchIndex - 1 + matches.length) % matches.length;
+    setActiveMatchIndex(nextIndex);
+    selectMatchInEditor(nextIndex);
+  };
+
+  const handleNextMatch = () => {
+    if (matches.length === 0) return;
+    const nextIndex = (activeMatchIndex + 1) % matches.length;
+    setActiveMatchIndex(nextIndex);
+    selectMatchInEditor(nextIndex);
+  };
+
+  const handleReplaceCurrent = () => {
+    const match = matches[activeMatchIndex];
+    if (!match) return;
+    const nextText = text.slice(0, match.start) + replaceValue + text.slice(match.end);
+    onApplyBulkEdit(nextText, 'Undo Replace');
+  };
+
+  const handleReplaceAll = () => {
+    const { nextText, count } = replaceAllMatches(
+      text,
+      findQuery,
+      replaceValue,
+      caseSensitive,
+    );
+    if (count > 0) {
+      onApplyBulkEdit(nextText, `Undo Replace (${count})`);
+    }
+  };
+
+  const fallbackDir = getComboDirection(selectedLanguages);
+  const effectiveDir = detectTextDirection(text, fallbackDir);
 
   const hasText = text.length > 0;
   const isEmptySuccess =
     progress.status === 'success' && text.trim().length === 0 && !errorMessage;
   const isLowConfidence =
-    confidence !== null && confidence > 0 && confidence < 65 && hasText;
+    confidence !== null && confidence > 0 && confidence < LOW_CONFIDENCE_THRESHOLD && hasText;
 
   return (
     <section
       aria-label="Extracted text"
-      className="flex min-h-85 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs sm:min-h-105 lg:min-h-150"
+      className="flex min-h-[420px] flex-col rounded-xl border border-slate-200 bg-white lg:min-h-[600px] dark:border-slate-800 dark:bg-slate-900"
     >
-      {/* Top Action & Language Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/70 px-3 py-2.5 sm:gap-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <label
-            htmlFor="ocr-language-select"
-            className="text-sm font-semibold text-navy whitespace-nowrap shrink-0"
-          >
+      {/* Top Action & Multi-Language Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
             Language
-          </label>
-          <select
-            id="ocr-language-select"
-            value={language}
-            onChange={(event) => onLanguageChange(event.target.value)}
+          </span>
+          <LanguageMultiSelect
+            selectedCodes={selectedLanguages}
             disabled={isRunning}
-            className="h-9 max-w-41.25 truncate rounded-lg border border-slate-300 bg-white px-2.5 pr-7 text-sm font-medium text-navy transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none sm:px-3 sm:pr-8"
-          >
-            <optgroup label="Featured Languages">
-              {primaryLanguages.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.label} ({item.nativeName})
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="More Languages">
-              {additionalLanguages.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.label} ({item.nativeName})
-                </option>
-              ))}
-            </optgroup>
-          </select>
+            onChange={onLanguagesChange}
+          />
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onToggleFind(!findOpen)}
+            disabled={!hasText || isRunning}
+            title="Find and replace (Ctrl/Cmd + F)"
+            aria-label="Find and replace"
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors duration-150 disabled:pointer-events-none disabled:opacity-40 ${
+              findOpen
+                ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+
           {isRunning ? (
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-4 text-sm font-medium text-red-700 transition-colors duration-150 hover:bg-red-100 active:scale-[0.99] whitespace-nowrap shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-4 text-sm font-medium text-red-700 transition-colors duration-150 hover:bg-red-100 active:scale-[0.99] whitespace-nowrap shrink-0 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
             >
               <X className="h-4 w-4" aria-hidden="true" />
               <span>Cancel</span>
@@ -130,11 +232,7 @@ export function OutputWorkbench({
               type="button"
               onClick={onExtract}
               disabled={!hasImage}
-              className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors duration-150 active:scale-[0.99] whitespace-nowrap shrink-0 ${
-                hasImage
-                  ? 'bg-brand text-white shadow-xs hover:bg-brand-bright'
-                  : 'cursor-not-allowed bg-slate-200 text-slate-500'
-              }`}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
             >
               <ScanText className="h-4 w-4" aria-hidden="true" />
               <span>Extract Text</span>
@@ -143,25 +241,47 @@ export function OutputWorkbench({
         </div>
       </div>
 
+      {/* Inline Find & Replace Bar */}
+      {findOpen && hasText && (
+        <FindReplaceBar
+          query={findQuery}
+          replacement={replaceValue}
+          caseSensitive={caseSensitive}
+          matchCount={matches.length}
+          activeMatchIndex={activeMatchIndex}
+          onQueryChange={(value) => {
+            setFindQuery(value);
+            setActiveMatchIndex(0);
+          }}
+          onReplacementChange={setReplaceValue}
+          onToggleCaseSensitive={() => setCaseSensitive((prev) => !prev)}
+          onPrevMatch={handlePrevMatch}
+          onNextMatch={handleNextMatch}
+          onReplaceCurrent={handleReplaceCurrent}
+          onReplaceAll={handleReplaceAll}
+          onClose={() => onToggleFind(false)}
+        />
+      )}
+
       {/* Determinate Progress Bar */}
       {isRunning && (
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-orange-200/70 bg-orange-50/50 px-4 py-3"
+          className="border-b border-slate-200 bg-[#F8F9FB] px-4 py-3 dark:border-slate-800 dark:bg-slate-950/50"
         >
           <div className="mb-2 flex items-center justify-between gap-4 text-xs">
-            <span className="inline-flex items-center gap-2 font-medium text-navy">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" aria-hidden="true" />
+            <span className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <span>{progress.stageLabel}…</span>
             </span>
-            <span className="font-mono font-medium text-brand tabular-nums">
+            <span className="font-mono font-medium text-slate-600 tabular-nums dark:text-slate-400">
               {progress.percent}%
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-orange-100">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
             <div
-              className="h-full origin-left rounded-full bg-brand-bright transition-transform duration-200 ease-out"
+              className="h-full origin-left rounded-full bg-blue-600 transition-transform duration-200 ease-out"
               style={{ transform: `scaleX(${Math.max(0.04, progress.percent / 100)})` }}
             />
           </div>
@@ -172,17 +292,17 @@ export function OutputWorkbench({
       {(errorMessage || copyError) && (
         <div
           role="alert"
-          className="mx-4 mt-4 flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50/80 px-3.5 py-3 text-sm text-red-800"
+          className="mx-4 mt-4 flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50/80 px-3.5 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
         >
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
             <p className="leading-snug">{errorMessage ?? copyError}</p>
           </div>
           <button
             type="button"
             onClick={onDismissError}
             aria-label="Dismiss error message"
-            className="rounded p-1 text-red-600 transition-colors hover:bg-red-100"
+            className="rounded p-1 text-red-600 transition-colors hover:bg-red-100 dark:text-red-400 dark:hover:bg-red-900/50"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -193,27 +313,50 @@ export function OutputWorkbench({
       {isEmptySuccess && (
         <div
           role="status"
-          className="mx-4 mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-sm text-amber-900"
+          className="mx-4 mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
           <p className="leading-snug">
-            No readable text was detected. Try rotating the image, enabling{' '}
-            <span className="font-medium">Enhance Contrast</span>, or checking the selected
-            language.
+            No readable text was detected. Try rotating the image, cropping closer to text,
+            enabling <span className="font-medium">Contrast</span>, or checking the selected
+            languages.
           </p>
         </div>
       )}
 
-      {/* Low Confidence Advisory */}
-      {isLowConfidence && !errorMessage && (
-        <div className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+      {/* Low Confidence Advisory with Direct Overlay Link */}
+      {(isLowConfidence || lowConfidenceWordCount > 0) && hasText && !errorMessage && (
+        <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200">
           <div className="flex items-center gap-2">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
             <span>
-              Low OCR confidence (<span className="font-mono tabular-nums">{confidence}%</span>) —
-              review text carefully or retry with Enhance Contrast.
+              {lowConfidenceWordCount > 0 ? (
+                <>
+                  <span className="font-mono font-medium tabular-nums">
+                    {lowConfidenceWordCount}
+                  </span>{' '}
+                  {lowConfidenceWordCount === 1 ? 'word' : 'words'} below{' '}
+                  <span className="font-mono tabular-nums">{LOW_CONFIDENCE_THRESHOLD}%</span>{' '}
+                  confidence
+                </>
+              ) : (
+                <>
+                  Low overall confidence (
+                  <span className="font-mono tabular-nums">{confidence}%</span>) — review carefully
+                </>
+              )}
             </span>
           </div>
+          {lowConfidenceWordCount > 0 && !showOverlay && (
+            <button
+              type="button"
+              onClick={onShowOverlays}
+              className="inline-flex items-center gap-1 font-medium text-amber-900 underline decoration-amber-400 underline-offset-2 hover:text-amber-700 dark:text-amber-200 dark:hover:text-white"
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Highlight on image</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -221,36 +364,37 @@ export function OutputWorkbench({
       <div className="relative flex flex-1 flex-col">
         {!hasText && !isRunning ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
-            <FileText className="mb-3 h-7 w-7 text-slate-300" aria-hidden="true" />
-            <p className="font-display text-sm font-medium text-slate-700">
+            <FileText className="mb-3 h-7 w-7 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+            <p className="font-display text-sm font-medium text-slate-700 dark:text-slate-200">
               {hasImage ? 'Ready to extract text' : 'Extracted text will appear here'}
             </p>
-            <p className="mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {hasImage
-                ? 'Click Extract Text above or press Ctrl+Enter to recognize text in the selected language.'
-                : 'Load an image on the left to inspect it and extract editable text privately in your browser.'}
+                ? 'Click Extract Text above or press Ctrl+Enter. Tip: crop to a column or table for cleaner results.'
+                : 'Load one or more images on the left to crop, extract, verify confidence, and export privately.'}
             </p>
           </div>
         ) : null}
 
         <textarea
+          ref={textareaRef}
           aria-label="Extracted text editor"
-          dir={currentLang.dir}
+          dir={effectiveDir}
           value={text}
           onChange={(event) => onTextChange(event.target.value)}
           disabled={isRunning}
-          spellCheck={currentLang.code === 'eng'}
+          spellCheck={selectedLanguages.includes('eng') && selectedLanguages.length === 1}
           placeholder=""
-          className={`flex-1 resize-none bg-transparent p-4 sm:p-5 text-[15px] leading-relaxed text-slate-900 focus:outline-none disabled:opacity-50 ${
-            currentLang.dir === 'rtl' ? 'text-right' : 'text-left'
+          className={`flex-1 resize-none bg-transparent p-4 sm:p-5 text-[15px] leading-relaxed text-slate-900 focus:outline-none disabled:opacity-50 dark:text-slate-100 ${
+            effectiveDir === 'rtl' ? 'text-right' : 'text-left'
           }`}
         />
       </div>
 
       {/* Bottom Metrics & Output Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 dark:border-slate-800">
         {/* Clean Unboxed Tabular Metadata */}
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums dark:text-slate-400">
           <span>
             {metrics.words} {metrics.words === 1 ? 'word' : 'words'}
           </span>
@@ -263,14 +407,14 @@ export function OutputWorkbench({
               <span aria-hidden="true">·</span>
               <span
                 className={
-                  confidence >= 80
-                    ? 'text-emerald-700'
-                    : confidence >= 65
-                      ? 'text-slate-600'
-                      : 'text-amber-700'
+                  confidence >= 85
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : confidence >= LOW_CONFIDENCE_THRESHOLD
+                      ? 'text-slate-600 dark:text-slate-300'
+                      : 'text-amber-700 dark:text-amber-400'
                 }
               >
-                {confidence}% confidence
+                {confidence}% conf.
               </span>
             </>
           )}
@@ -284,14 +428,14 @@ export function OutputWorkbench({
 
         {/* Action Cluster */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {canUndoClean ? (
+          {undoLabel ? (
             <button
               type="button"
-              onClick={onUndoClean}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              onClick={onUndo}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              <Undo2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-              <span>Undo Clean</span>
+              <Undo2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+              <span>{undoLabel}</span>
             </button>
           ) : (
             <button
@@ -299,23 +443,96 @@ export function OutputWorkbench({
               onClick={onCleanLineBreaks}
               disabled={!hasText || isRunning}
               title="Merge broken line wraps inside paragraphs while preserving blank-line breaks"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              <WrapText className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-              <span>Clean Breaks</span>
+              <WrapText className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+              <span className="hidden sm:inline">Clean Breaks</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onDownload}
-            disabled={!hasText || isRunning}
-            title="Download extracted text as a .txt file"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-            <span>Download</span>
-          </button>
+          {/* Multi-Format Export Menu */}
+          <div ref={exportMenuRef} className="relative">
+            <button
+              type="button"
+              disabled={(!hasText && completedBatchCount === 0) || isRunning}
+              aria-haspopup="menu"
+              aria-expanded={exportOpen}
+              onClick={() => setExportOpen((prev) => !prev)}
+              className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+              <span>Export</span>
+              <ChevronDown className="h-3 w-3 text-slate-400" aria-hidden="true" />
+            </button>
+
+            {exportOpen && (
+              <div
+                role="menu"
+                className="absolute bottom-10 right-0 z-30 w-52 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg shadow-slate-900/10 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/40"
+              >
+                {hasText && (
+                  <>
+                    <p className="px-3 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Current Image
+                    </p>
+                    {(['txt', 'md', 'json'] as const).map((format) => (
+                      <button
+                        key={`current-${format}`}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setExportOpen(false);
+                          onExportCurrent(format);
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <span>
+                          {format === 'txt'
+                            ? 'Plain Text'
+                            : format === 'md'
+                              ? 'Markdown'
+                              : 'JSON (with boxes)'}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-400">
+                          .{format}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                {completedBatchCount > 1 && (
+                  <>
+                    {hasText && (
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    )}
+                    <p className="px-3 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      All Processed ({completedBatchCount})
+                    </p>
+                    {(['txt', 'md', 'json'] as const).map((format) => (
+                      <button
+                        key={`batch-${format}`}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setExportOpen(false);
+                          onExportBatch(format);
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <span>
+                          Batch {format === 'txt' ? 'Text' : format === 'md' ? 'Markdown' : 'JSON'}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-400">
+                          .{format}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -323,30 +540,29 @@ export function OutputWorkbench({
             disabled={!hasText || isRunning}
             aria-label="Clear extracted text"
             title="Clear text"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 transition-colors duration-150 hover:border-rose-300 hover:bg-rose-100 hover:text-rose-800 disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Clear</span>
           </button>
 
           <button
             type="button"
             onClick={onCopy}
             disabled={!hasText || isRunning}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 ${
               copyState === 'copied'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-navy bg-navy text-white hover:bg-navy-muted'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700'
             }`}
           >
             {copyState === 'copied' ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                 <span>Copied</span>
               </>
             ) : (
               <>
-                <Copy className="h-3.5 w-3.5 text-brand-bright" aria-hidden="true" />
+                <Copy className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" aria-hidden="true" />
                 <span>Copy Text</span>
               </>
             )}

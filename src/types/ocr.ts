@@ -1,4 +1,6 @@
 export type TextDirection = 'ltr' | 'rtl';
+export type ThemeMode = 'light' | 'dark';
+export type ExportFormat = 'txt' | 'md' | 'json';
 
 export interface LanguageOption {
   code: string;
@@ -10,8 +12,22 @@ export interface LanguageOption {
 
 export type RotationDegrees = 0 | 90 | 180 | 270;
 
-export interface CropRegion {
-  /** Normalized 0..1 coordinates relative to the rotated image */
+/** Normalized rectangle in 0..1 coordinates relative to the displayed (rotated) image. */
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Alias kept for compatibility with synced CropOverlay component. */
+export type CropRegion = CropRect;
+
+/** Normalized word bounding box in 0..1 coordinates relative to the displayed (rotated) image. */
+export interface WordBox {
+  id: string;
+  text: string;
+  confidence: number;
   x: number;
   y: number;
   width: number;
@@ -32,7 +48,14 @@ export interface LoadedImage {
 export interface PreprocessOptions {
   rotation: RotationDegrees;
   enhanceContrast: boolean;
-  crop?: CropRegion | null;
+  crop: CropRect | null;
+}
+
+export interface PreparedImage {
+  source: Blob | HTMLCanvasElement;
+  width: number;
+  height: number;
+  appliedCrop: CropRect;
 }
 
 export type ExtractionStatus =
@@ -54,6 +77,27 @@ export interface ExtractionResult {
   confidence: number;
   durationMs: number;
   language: string;
+  words: WordBox[];
+  ocrWidth: number;
+  ocrHeight: number;
+}
+
+export interface BatchItem {
+  id: string;
+  image: LoadedImage;
+  rotation: RotationDegrees;
+  enhanceContrast: boolean;
+  crop: CropRect | null;
+  status: 'idle' | 'queued' | 'running' | 'success' | 'error';
+  progress: ExtractionProgress;
+  text: string;
+  textBeforeUndo: string | null;
+  undoLabel: string | null;
+  confidence: number | null;
+  durationMs: number | null;
+  words: WordBox[];
+  languageCombo: string | null;
+  errorMessage: string | null;
 }
 
 export interface HistoryEntry {
