@@ -6,8 +6,20 @@
   --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-accent: #2563EB;
-  --color-accent-hover: #1D4ED8;
+  /* CopyText from Image brand tokens derived from logo assets */
+  --color-brand: #E85A19;
+  --color-brand-hover: #D14A10;
+  --color-brand-bright: #FF7838;
+  --color-brand-soft: #FFF3EC;
+  --color-brand-border: #F8C9B1;
+
+  --color-navy: #1B2A41;
+  --color-navy-deep: #0C1421;
+  --color-navy-surface: #131E31;
+  --color-navy-muted: #26364F;
+
+  --color-accent: #E85A19;
+  --color-accent-hover: #D14A10;
 }
 
 @layer base {
@@ -36,7 +48,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-brand);
     outline-offset: 2px;
   }
 }

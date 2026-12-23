@@ -39,6 +39,7 @@ import { ImageWorkspace } from './components/ImageWorkspace';
 import { OutputWorkbench } from './components/OutputWorkbench';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ShortcutModal } from './components/ShortcutModal';
+import { Footer } from './components/Footer';
 
 const IDLE_PROGRESS: ExtractionProgress = {
   status: 'idle',
@@ -723,7 +724,7 @@ export function App() {
   ]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8F9FB] text-slate-900 transition-colors duration-150 dark:bg-[#0B1120] dark:text-slate-100">
+    <div className="flex min-h-screen flex-col bg-[#F6F7FA] text-navy transition-colors duration-150 dark:bg-navy-deep dark:text-slate-100">
       <input
         ref={fileInputRef}
         type="file"
@@ -745,7 +746,7 @@ export function App() {
 
       <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-100">
+          <h1 className="font-display text-xl font-semibold tracking-tight text-navy sm:text-2xl dark:text-slate-100">
             Extract editable text from any image
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -848,6 +849,11 @@ export function App() {
       <ShortcutModal
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
+      />
+
+      <Footer
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
     </div>
   );

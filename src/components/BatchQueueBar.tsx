@@ -44,11 +44,11 @@ export function BatchQueueBar({
   return (
     <section
       aria-label="Image batch queue"
-      className="mb-4 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      className="mb-4 rounded-xl border border-slate-200 bg-white dark:border-navy-muted dark:bg-navy-surface"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-2 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-2 dark:border-navy-muted">
         <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-          <span className="font-semibold text-slate-900 dark:text-slate-100">
+          <span className="font-semibold text-navy dark:text-slate-100">
             Queue
           </span>
           <span aria-hidden="true">·</span>
@@ -62,7 +62,7 @@ export function BatchQueueBar({
             type="button"
             onClick={onAddMore}
             disabled={isAnyRunning}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Add Images</span>
@@ -83,7 +83,7 @@ export function BatchQueueBar({
                 type="button"
                 onClick={onExtractAll}
                 disabled={isAnyRunning || pendingCount === 0}
-                className="inline-flex h-7 items-center gap-1 rounded-md bg-blue-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap"
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-brand px-2.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 whitespace-nowrap"
               >
                 <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                 <span>
@@ -116,8 +116,8 @@ export function BatchQueueBar({
               key={item.id}
               className={`group relative flex w-44 shrink-0 items-center gap-2.5 rounded-lg border p-1.5 transition-colors duration-150 ${
                 isActive
-                  ? 'border-blue-500 bg-blue-50/50 dark:border-blue-500 dark:bg-blue-950/30'
-                  : 'border-slate-200 bg-[#F8F9FB] hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-slate-700'
+                  ? 'border-brand bg-brand-soft/80 dark:border-brand dark:bg-orange-950/30'
+                  : 'border-slate-200 bg-[#F6F7FA] hover:border-slate-300 dark:border-navy-muted dark:bg-slate-800/40 dark:hover:border-slate-700'
               }`}
             >
               <button
@@ -125,7 +125,7 @@ export function BatchQueueBar({
                 onClick={() => onSelectItem(item.id)}
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
-                <div className="h-10 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-white dark:border-navy-muted dark:bg-navy-surface">
                   <img
                     src={item.image.objectUrl}
                     alt={item.image.name}
@@ -145,7 +145,7 @@ export function BatchQueueBar({
                   <p className="mt-0.5 flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {item.status === 'running' && (
                       <>
-                        <Loader2 className="h-3 w-3 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                        <Loader2 className="h-3 w-3 animate-spin text-brand dark:text-brand-bright" aria-hidden="true" />
                         <span>{item.progress.percent}%</span>
                       </>
                     )}

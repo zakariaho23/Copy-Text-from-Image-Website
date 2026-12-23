@@ -285,16 +285,16 @@ export function ImageWorkspace({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-[420px] flex-col rounded-xl border bg-white transition-colors duration-150 lg:min-h-[600px] dark:bg-slate-900 ${
+      className={`flex min-h-[420px] flex-col rounded-xl border bg-white transition-colors duration-150 lg:min-h-[600px] dark:bg-navy-surface ${
         isDraggingFile
-          ? 'border-blue-500 bg-blue-50/30 dark:border-blue-500 dark:bg-blue-950/20'
-          : 'border-slate-200 dark:border-slate-800'
+          ? 'border-brand bg-brand-soft/50 dark:border-brand dark:bg-orange-950/20'
+          : 'border-slate-200 dark:border-navy-muted'
       }`}
     >
       {/* Pane Header */}
-      <div className="flex h-12 items-center justify-between gap-3 border-b border-slate-200 px-4 dark:border-slate-800">
+      <div className="flex h-12 items-center justify-between gap-3 border-b border-slate-200 px-4 dark:border-navy-muted">
         <div className="flex min-w-0 items-center gap-2">
-          <h2 className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
+          <h2 className="text-sm font-semibold text-navy whitespace-nowrap shrink-0 dark:text-slate-100">
             Source Image
           </h2>
           {image && (
@@ -321,7 +321,7 @@ export function ImageWorkspace({
               type="button"
               onClick={onTriggerUpload}
               disabled={isBusy}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Add / Replace</span>
@@ -350,14 +350,14 @@ export function ImageWorkspace({
             onClick={onTriggerUpload}
             className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 transition-colors duration-150 ${
               isDraggingFile
-                ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/30'
-                : 'border-slate-300 bg-[#F8F9FB] hover:border-blue-400 hover:bg-blue-50/20 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-blue-500 dark:hover:bg-blue-950/20'
+                ? 'border-brand bg-brand-soft dark:border-brand-bright dark:bg-orange-950/30'
+                : 'border-slate-300 bg-[#F6F7FA] hover:border-brand/70 hover:bg-brand-soft/40 dark:border-navy-muted dark:bg-slate-800/40 dark:hover:border-brand dark:hover:bg-orange-950/20'
             }`}
           >
-            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-blue-200 group-hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:group-hover:border-blue-700 dark:group-hover:text-blue-400">
+            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors duration-150 group-hover:border-brand-border group-hover:text-brand dark:border-navy-muted dark:bg-navy-surface dark:text-slate-300 dark:group-hover:border-brand/60 dark:group-hover:text-brand-bright">
               <ImagePlus className="h-5 w-5" aria-hidden="true" />
             </div>
-            <p className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            <p className="font-display text-base font-semibold text-navy dark:text-slate-100">
               {isDraggingFile ? 'Drop images to load' : 'Drop images or click to browse'}
             </p>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
@@ -375,11 +375,11 @@ export function ImageWorkspace({
         <>
           {/* Overlay / Crop Contextual Bar */}
           {(cropMode || (showOverlay && words.length > 0)) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#F8F9FB] px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#F6F7FA] px-4 py-2 text-xs dark:border-navy-muted dark:bg-navy-deep/60">
               {cropMode ? (
                 <>
                   <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                    <Crop className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <Crop className="h-3.5 w-3.5 text-brand dark:text-brand-bright" aria-hidden="true" />
                     <span>
                       {cropPixelDims
                         ? `Crop selected: ${cropPixelDims.w}×${cropPixelDims.h} px`
@@ -391,7 +391,7 @@ export function ImageWorkspace({
                       <button
                         type="button"
                         onClick={() => onCropChange(null)}
-                        className="font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                        className="font-medium text-slate-600 hover:text-navy dark:text-slate-300 dark:hover:text-white"
                       >
                         Reset
                       </button>
@@ -399,7 +399,7 @@ export function ImageWorkspace({
                     <button
                       type="button"
                       onClick={onToggleCropMode}
-                      className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                      className="rounded-md bg-brand px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-hover"
                     >
                       Done
                     </button>
@@ -430,7 +430,7 @@ export function ImageWorkspace({
                       </>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-0.5 dark:border-navy-muted dark:bg-navy-surface">
                     <button
                       type="button"
                       onClick={() => {
@@ -438,8 +438,8 @@ export function ImageWorkspace({
                       }}
                       className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         overlayLowOnly
-                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                          ? 'bg-navy text-white dark:bg-slate-100 dark:text-navy'
+                          : 'text-slate-600 hover:text-navy dark:text-slate-400 dark:hover:text-white'
                       }`}
                     >
                       Flagged Only
@@ -451,8 +451,8 @@ export function ImageWorkspace({
                       }}
                       className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         !overlayLowOnly
-                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                          ? 'bg-navy text-white dark:bg-slate-100 dark:text-navy'
+                          : 'text-slate-600 hover:text-navy dark:text-slate-400 dark:hover:text-white'
                       }`}
                     >
                       All Words
@@ -465,7 +465,7 @@ export function ImageWorkspace({
 
           {/* Image Stage */}
           <div
-            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/80 p-4 sm:p-6 dark:bg-[#0B1120]/90 ${
+            className={`relative flex flex-1 items-center justify-center bg-[#F1F5F9]/80 p-4 sm:p-6 dark:bg-navy-deep/90 ${
               zoomed ? 'overflow-auto' : 'overflow-hidden'
             }`}
           >
@@ -483,7 +483,7 @@ export function ImageWorkspace({
                 src={preview.url}
                 alt={`Uploaded source: ${image.name}`}
                 draggable={false}
-                className={`block rounded border border-slate-200/80 bg-white dark:border-slate-700 ${
+                className={`block rounded border border-slate-200/80 bg-white dark:border-navy-muted ${
                   zoomed ? 'max-w-none' : 'max-h-[470px] max-w-full object-contain'
                 }`}
                 style={{
@@ -533,7 +533,7 @@ export function ImageWorkspace({
               {!cropMode && crop && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute border border-dashed border-blue-500 bg-blue-500/5"
+                  className="pointer-events-none absolute border border-dashed border-brand bg-brand/5"
                   style={{
                     left: `${crop.x * 100}%`,
                     top: `${crop.y * 100}%`,
@@ -548,7 +548,7 @@ export function ImageWorkspace({
               {cropMode && crop && (
                 <div
                   onPointerDown={handleCropBodyPointerDown}
-                  className="absolute cursor-move border-2 border-blue-500 bg-transparent"
+                  className="absolute cursor-move border-2 border-brand bg-transparent"
                   style={{
                     left: `${crop.x * 100}%`,
                     top: `${crop.y * 100}%`,
@@ -571,7 +571,7 @@ export function ImageWorkspace({
                       <div
                         key={corner}
                         onPointerDown={(e) => handleResizePointerDown(corner, e)}
-                        className={`absolute h-3 w-3 rounded-xs border border-blue-600 bg-white shadow-xs ${posClass}`}
+                        className={`absolute h-3 w-3 rounded-xs border border-brand bg-white shadow-xs ${posClass}`}
                       />
                     );
                   })}
@@ -581,8 +581,8 @@ export function ImageWorkspace({
 
             {/* Hovered Word Confidence Readout */}
             {!cropMode && showOverlay && hoveredWord && (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-xs shadow-md backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/95">
-                <span className="font-medium text-slate-900 dark:text-slate-100">
+              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-xs shadow-md backdrop-blur-xs dark:border-navy-muted dark:bg-navy-surface/95">
+                <span className="font-medium text-navy dark:text-slate-100">
                   “{hoveredWord.text}”
                 </span>
                 <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
@@ -603,8 +603,8 @@ export function ImageWorkspace({
             )}
 
             {isDraggingFile && (
-              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-white/90 dark:bg-slate-900/90">
-                <span className="font-display text-sm font-semibold text-blue-700 dark:text-blue-400">
+              <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-brand bg-white/90 dark:bg-navy-surface/90">
+                <span className="font-display text-sm font-semibold text-brand dark:text-brand-bright">
                   Drop to add images to queue
                 </span>
               </div>
@@ -612,7 +612,7 @@ export function ImageWorkspace({
           </div>
 
           {/* Mobile file metadata */}
-          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 sm:hidden dark:border-slate-800 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 sm:hidden dark:border-navy-muted dark:text-slate-400">
             <span className="truncate font-medium text-slate-700 dark:text-slate-200">
               {image.name}
             </span>
@@ -622,7 +622,7 @@ export function ImageWorkspace({
           </div>
 
           {/* Pre-OCR & Review Controls Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2.5 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2.5 dark:border-navy-muted">
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
@@ -652,8 +652,8 @@ export function ImageWorkspace({
                 title="Crop region before running OCR"
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
                   cropMode || crop
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/50 dark:bg-orange-950/50 dark:text-orange-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
                 <Crop className="h-3.5 w-3.5" aria-hidden="true" />
@@ -682,7 +682,7 @@ export function ImageWorkspace({
                   className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
                     showOverlay
                       ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                   }`}
                 >
                   {showOverlay ? (
@@ -703,8 +703,8 @@ export function ImageWorkspace({
                 title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
                   enhanceContrast
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/50 dark:bg-orange-950/50 dark:text-orange-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
                 <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
@@ -716,7 +716,7 @@ export function ImageWorkspace({
                 onClick={() => setZoomed((prev) => !prev)}
                 aria-label={zoomed ? 'Fit image to frame' : 'Inspect image at full size'}
                 title={zoomed ? 'Fit to frame' : 'Inspect full size'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors duration-150 hover:bg-slate-50 hover:text-navy dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
               >
                 {zoomed ? (
                   <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />

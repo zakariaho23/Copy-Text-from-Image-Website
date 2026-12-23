@@ -47,18 +47,18 @@ export function HistoryDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-slate-900/30 backdrop-blur-[1px] dark:bg-black/55"
+      className="fixed inset-0 z-40 flex justify-end bg-navy/35 backdrop-blur-[1px] dark:bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-label="Recent extraction history"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white dark:border-navy-muted dark:bg-navy-surface"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex h-14 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+        <div className="flex h-14 items-center justify-between border-b border-slate-200 px-5 dark:border-navy-muted">
+          <h2 className="font-display text-base font-semibold text-navy dark:text-slate-100">
             Recent Extractions
           </h2>
           <div className="flex items-center gap-2">
@@ -75,18 +75,18 @@ export function HistoryDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close history"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-navy dark:text-slate-400 dark:hover:bg-navy-muted dark:hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-navy-muted">
           {entries.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center px-8 text-center">
               <Clock className="mb-3 h-7 w-7 text-slate-300 dark:text-slate-600" aria-hidden="true" />
-              <p className="font-display text-sm font-medium text-slate-800 dark:text-slate-200">
+              <p className="font-display text-sm font-medium text-navy dark:text-slate-200">
                 No extraction history yet
               </p>
               <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
@@ -103,11 +103,11 @@ export function HistoryDrawer({
               return (
                 <div
                   key={entry.id}
-                  className="group px-5 py-4 transition-colors duration-150 hover:bg-[#F8F9FB] dark:hover:bg-slate-800/50"
+                  className="group px-5 py-4 transition-colors duration-150 hover:bg-[#F6F7FA] dark:hover:bg-navy-muted/40"
                 >
                   <div className="mb-1.5 flex items-center justify-between gap-3">
                     <p
-                      className="truncate text-sm font-medium text-slate-900 dark:text-slate-100"
+                      className="truncate text-sm font-medium text-navy dark:text-slate-100"
                       title={entry.fileName}
                     >
                       {entry.fileName}
@@ -141,7 +141,7 @@ export function HistoryDrawer({
                         onRestore(entry);
                         onClose();
                       }}
-                      className="text-xs font-medium text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                      className="text-xs font-medium text-brand transition-colors hover:text-brand-hover dark:text-brand-bright dark:hover:text-orange-300"
                     >
                       Open in Editor
                     </button>

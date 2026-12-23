@@ -8,24 +8,24 @@ interface FooterProps {
 export function Footer({ onOpenHistory, onOpenShortcuts }: FooterProps) {
   return (
     <footer className="mt-10 border-t border-navy-muted bg-navy text-slate-300">
-      <div className="mx-auto max-w-340 px-4 py-8 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1400px] px-4 py-8 sm:px-6 lg:px-8">
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           {/* Brand */}
           <div className="flex items-center gap-3.5">
             <img
               src="/logo-icon.png"
               alt="CopyText from Image icon"
-              className="h-11 w-11 rounded-xl border border-navy-muted shadow-sm shrink-0"
+              className="h-11 w-11 rounded-xl border border-navy-muted object-cover shrink-0"
             />
             <div>
               <p className="font-display text-base font-bold tracking-tight">
                 <span className="text-brand-bright">Copy</span>
                 <span className="text-white">Text</span>{' '}
-                <span className="text-xs font-medium tracking-wider text-slate-400 uppercase">
+                <span className="text-xs font-medium tracking-wider text-slate-300/80 uppercase">
                   from Image
                 </span>
               </p>
-              <p className="mt-0.5 text-xs text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-300/75">
                 Fast, private optical character recognition right in your browser.
               </p>
             </div>
@@ -74,7 +74,7 @@ export function Footer({ onOpenHistory, onOpenShortcuts }: FooterProps) {
             &copy; 2026 <span className="font-medium text-white">Zakaria Haj Othman</span>. All
             rights reserved.
           </p>
-          <p className="inline-flex items-center gap-1.5 text-slate-400">
+          <p className="inline-flex items-center gap-1.5 text-slate-300/80">
             <ShieldCheck className="h-3.5 w-3.5 text-brand-bright shrink-0" aria-hidden="true" />
             <span>100% Local Processing · Images Never Leave Your Device</span>
           </p>

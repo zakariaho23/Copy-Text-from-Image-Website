@@ -187,12 +187,12 @@ export function OutputWorkbench({
   return (
     <section
       aria-label="Extracted text"
-      className="flex min-h-[420px] flex-col rounded-xl border border-slate-200 bg-white lg:min-h-[600px] dark:border-slate-800 dark:bg-slate-900"
+      className="flex min-h-[420px] flex-col rounded-xl border border-slate-200 bg-white lg:min-h-[600px] dark:border-navy-muted dark:bg-navy-surface"
     >
       {/* Top Action & Multi-Language Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-navy-muted">
         <div className="flex items-center gap-2.5">
-          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
+          <span className="text-sm font-semibold text-navy whitespace-nowrap shrink-0 dark:text-slate-100">
             Language
           </span>
           <LanguageMultiSelect
@@ -211,8 +211,8 @@ export function OutputWorkbench({
             aria-label="Find and replace"
             className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors duration-150 disabled:pointer-events-none disabled:opacity-40 ${
               findOpen
-                ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/60 dark:bg-orange-950/50 dark:text-orange-300'
+                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-navy dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
             }`}
           >
             <Search className="h-4 w-4" aria-hidden="true" />
@@ -232,7 +232,7 @@ export function OutputWorkbench({
               type="button"
               onClick={onExtract}
               disabled={!hasImage}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-brand-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
             >
               <ScanText className="h-4 w-4" aria-hidden="true" />
               <span>Extract Text</span>
@@ -268,11 +268,11 @@ export function OutputWorkbench({
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-slate-200 bg-[#F8F9FB] px-4 py-3 dark:border-slate-800 dark:bg-slate-950/50"
+          className="border-b border-slate-200 bg-[#F6F7FA] px-4 py-3 dark:border-navy-muted dark:bg-navy-deep/60"
         >
           <div className="mb-2 flex items-center justify-between gap-4 text-xs">
             <span className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-brand dark:text-brand-bright" aria-hidden="true" />
               <span>{progress.stageLabel}…</span>
             </span>
             <span className="font-mono font-medium text-slate-600 tabular-nums dark:text-slate-400">
@@ -281,7 +281,7 @@ export function OutputWorkbench({
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
             <div
-              className="h-full origin-left rounded-full bg-blue-600 transition-transform duration-200 ease-out"
+              className="h-full origin-left rounded-full bg-brand transition-transform duration-200 ease-out"
               style={{ transform: `scaleX(${Math.max(0.04, progress.percent / 100)})` }}
             />
           </div>
@@ -385,14 +385,14 @@ export function OutputWorkbench({
           disabled={isRunning}
           spellCheck={selectedLanguages.includes('eng') && selectedLanguages.length === 1}
           placeholder=""
-          className={`flex-1 resize-none bg-transparent p-4 sm:p-5 text-[15px] leading-relaxed text-slate-900 focus:outline-none disabled:opacity-50 dark:text-slate-100 ${
+          className={`flex-1 resize-none bg-transparent p-4 sm:p-5 text-[15px] leading-relaxed text-navy focus:outline-none disabled:opacity-50 dark:text-slate-100 ${
             effectiveDir === 'rtl' ? 'text-right' : 'text-left'
           }`}
         />
       </div>
 
       {/* Bottom Metrics & Output Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 dark:border-navy-muted">
         {/* Clean Unboxed Tabular Metadata */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums dark:text-slate-400">
           <span>
@@ -432,7 +432,7 @@ export function OutputWorkbench({
             <button
               type="button"
               onClick={onUndo}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Undo2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
               <span>{undoLabel}</span>
@@ -468,7 +468,7 @@ export function OutputWorkbench({
             {exportOpen && (
               <div
                 role="menu"
-                className="absolute bottom-10 right-0 z-30 w-52 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg shadow-slate-900/10 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/40"
+                className="absolute bottom-10 right-0 z-30 w-52 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg shadow-slate-900/10 dark:border-navy-muted dark:bg-navy-surface dark:shadow-black/40"
               >
                 {hasText && (
                   <>
@@ -504,7 +504,7 @@ export function OutputWorkbench({
                 {completedBatchCount > 1 && (
                   <>
                     {hasText && (
-                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      <div className="my-1 border-t border-slate-100 dark:border-navy-muted" />
                     )}
                     <p className="px-3 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       All Processed ({completedBatchCount})
@@ -540,7 +540,7 @@ export function OutputWorkbench({
             disabled={!hasText || isRunning}
             aria-label="Clear extracted text"
             title="Clear text"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -552,7 +552,7 @@ export function OutputWorkbench({
             className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors duration-150 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40 whitespace-nowrap shrink-0 ${
               copyState === 'copied'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700'
+                : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700'
             }`}
           >
             {copyState === 'copied' ? (

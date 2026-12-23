@@ -66,7 +66,7 @@ export function LanguageMultiSelect({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="inline-flex h-9 max-w-[230px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600"
+        className="inline-flex h-9 max-w-[230px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600"
       >
         <Languages className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
         <span className="truncate">{formatLanguageShort(normalized)}</span>
@@ -82,9 +82,9 @@ export function LanguageMultiSelect({
         <div
           role="dialog"
           aria-label="Select one or more OCR languages"
-          className="absolute left-0 top-11 z-40 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg shadow-slate-900/8 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/40"
+          className="absolute left-0 top-11 z-40 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg shadow-slate-900/8 dark:border-navy-muted dark:bg-navy-surface dark:shadow-black/40"
         >
-          <div className="border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800">
+          <div className="border-b border-slate-100 px-3.5 py-2.5 dark:border-navy-muted">
             <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
               Combine Languages
             </p>
@@ -101,8 +101,8 @@ export function LanguageMultiSelect({
                     onClick={() => onChange(preset.codes)}
                     className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors duration-150 whitespace-nowrap ${
                       active
-                        ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                        ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/60 dark:bg-orange-950/50 dark:text-orange-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
                   >
                     {preset.label}
@@ -129,7 +129,7 @@ export function LanguageMultiSelect({
                   onClick={() => toggleCode(lang.code)}
                   className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors duration-150 ${
                     checked
-                      ? 'bg-blue-50/80 text-slate-900 dark:bg-blue-950/40 dark:text-slate-100'
+                      ? 'bg-brand-soft text-navy dark:bg-orange-950/35 dark:text-slate-100'
                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                   } ${isOnlyOne ? 'cursor-default' : ''}`}
                 >
@@ -137,7 +137,7 @@ export function LanguageMultiSelect({
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                         checked
-                          ? 'border-blue-600 bg-blue-600 text-white'
+                          ? 'border-brand bg-brand text-white'
                           : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
                       }`}
                     >
@@ -152,7 +152,7 @@ export function LanguageMultiSelect({
               );
             })}
 
-            <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+            <div className="my-1.5 border-t border-slate-100 dark:border-navy-muted" />
             <p className="px-2 pb-1 pt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
               More Languages
             </p>
@@ -169,7 +169,7 @@ export function LanguageMultiSelect({
                   onClick={() => toggleCode(lang.code)}
                   className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors duration-150 ${
                     checked
-                      ? 'bg-blue-50/80 text-slate-900 dark:bg-blue-950/40 dark:text-slate-100'
+                      ? 'bg-brand-soft text-navy dark:bg-orange-950/35 dark:text-slate-100'
                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -177,7 +177,7 @@ export function LanguageMultiSelect({
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                         checked
-                          ? 'border-blue-600 bg-blue-600 text-white'
+                          ? 'border-brand bg-brand text-white'
                           : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
                       }`}
                     >
