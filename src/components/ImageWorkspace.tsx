@@ -10,6 +10,7 @@ import {
   Minimize2,
   RotateCcw,
   RotateCw,
+  SunMoon,
   Trash2,
   Upload,
   X,
@@ -34,6 +35,7 @@ interface ImageWorkspaceProps {
   image: LoadedImage | null;
   rotation: RotationDegrees;
   enhanceContrast: boolean;
+  invertColors: boolean;
   crop: CropRect | null;
   cropMode: boolean;
   words: WordBox[];
@@ -46,6 +48,7 @@ interface ImageWorkspaceProps {
   onRotateLeft: () => void;
   onRotateRight: () => void;
   onToggleContrast: () => void;
+  onToggleInvert: () => void;
   onCropChange: (nextCrop: CropRect | null) => void;
   onToggleCropMode: () => void;
   onToggleOverlay: () => void;
@@ -56,6 +59,7 @@ export function ImageWorkspace({
   image,
   rotation,
   enhanceContrast,
+  invertColors,
   crop,
   cropMode,
   words,
@@ -68,6 +72,7 @@ export function ImageWorkspace({
   onRotateLeft,
   onRotateRight,
   onToggleContrast,
+  onToggleInvert,
   onCropChange,
   onToggleCropMode,
   onToggleOverlay,
@@ -475,7 +480,7 @@ export function ImageWorkspace({
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
               onPointerCancel={handleStagePointerUp}
-              className={`relative inline-block select-none leading-none ${
+              className={`relative inline-block overflow-hidden rounded border border-slate-200/80 bg-white select-none leading-none dark:border-navy-muted ${
                 cropMode ? 'cursor-crosshair touch-none' : ''
               }`}
             >
@@ -483,11 +488,17 @@ export function ImageWorkspace({
                 src={preview.url}
                 alt={`Uploaded source: ${image.name}`}
                 draggable={false}
-                className={`block rounded border border-slate-200/80 bg-white dark:border-navy-muted ${
-                  zoomed ? 'max-w-none' : 'max-h-[470px] max-w-full object-contain'
+                className={`block ${
+                  zoomed ? 'max-w-none' : 'h-auto w-auto max-h-[470px] max-w-full'
                 }`}
                 style={{
-                  filter: enhanceContrast ? 'grayscale(100%) contrast(1.28)' : 'none',
+                  filter:
+                    [
+                      invertColors ? 'invert(100%)' : '',
+                      enhanceContrast ? 'grayscale(100%) contrast(1.28)' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || 'none',
                 }}
               />
 
@@ -700,7 +711,7 @@ export function ImageWorkspace({
                 aria-checked={enhanceContrast}
                 onClick={onToggleContrast}
                 disabled={isBusy}
-                title="Convert to high-contrast grayscale before OCR for faint scans or receipts"
+                title="Histogram contrast stretch and mild sharpening for faint scans or blurry photos"
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
                   enhanceContrast
                     ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/50 dark:bg-orange-950/50 dark:text-orange-300'
@@ -709,6 +720,23 @@ export function ImageWorkspace({
               >
                 <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Contrast</span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={invertColors}
+                onClick={onToggleInvert}
+                disabled={isBusy}
+                title="Invert colors for white text on dark backgrounds (dark-mode screenshots auto-invert automatically)"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                  invertColors
+                    ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/50 dark:bg-orange-950/50 dark:text-orange-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <SunMoon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Invert</span>
               </button>
 
               <button

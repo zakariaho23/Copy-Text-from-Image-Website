@@ -45,17 +45,25 @@ export interface LoadedImage {
   height: number;
 }
 
+export type OcrLayoutMode = 'auto' | 'block' | 'sparse' | 'line' | 'column';
+
 export interface PreprocessOptions {
   rotation: RotationDegrees;
   enhanceContrast: boolean;
+  invertColors: boolean;
   crop: CropRect | null;
 }
 
 export interface PreparedImage {
-  source: Blob | HTMLCanvasElement;
+  source: HTMLCanvasElement;
   width: number;
   height: number;
+  innerWidth: number;
+  innerHeight: number;
+  paddingPx: number;
   appliedCrop: CropRect;
+  autoInverted: boolean;
+  upscaled: boolean;
 }
 
 export type ExtractionStatus =
@@ -77,6 +85,8 @@ export interface ExtractionResult {
   confidence: number;
   durationMs: number;
   language: string;
+  layoutMode: OcrLayoutMode;
+  autoInverted: boolean;
   words: WordBox[];
   ocrWidth: number;
   ocrHeight: number;
@@ -87,6 +97,7 @@ export interface BatchItem {
   image: LoadedImage;
   rotation: RotationDegrees;
   enhanceContrast: boolean;
+  invertColors: boolean;
   crop: CropRect | null;
   status: 'idle' | 'queued' | 'running' | 'success' | 'error';
   progress: ExtractionProgress;
@@ -97,6 +108,7 @@ export interface BatchItem {
   durationMs: number | null;
   words: WordBox[];
   languageCombo: string | null;
+  autoInverted: boolean;
   errorMessage: string | null;
 }
 

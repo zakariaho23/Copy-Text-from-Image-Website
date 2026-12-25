@@ -12,10 +12,26 @@ export const ACCEPTED_FILE_EXTENSIONS = '.png,.jpg,.jpeg,.webp,.bmp,.gif';
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const MAX_OCR_DIMENSION_PX = 3200;
+export const MIN_OCR_SHORT_SIDE_PX = 900;
+export const MAX_UPSCALE_FACTOR = 3;
+export const OCR_QUIET_PADDING_PX = 20;
 export const MAX_HISTORY_ITEMS = 20;
 export const MAX_BATCH_ITEMS = 30;
 export const LOW_CONFIDENCE_THRESHOLD = 75;
 export const MEDIUM_CONFIDENCE_THRESHOLD = 88;
+
+export const OCR_LAYOUT_MODES: ReadonlyArray<{
+  value: 'auto' | 'block' | 'sparse' | 'line' | 'column';
+  label: string;
+  psm: string;
+  hint: string;
+}> = [
+  { value: 'auto', label: 'Auto Layout', psm: '3', hint: 'Best for general documents & mixed pages' },
+  { value: 'block', label: 'Single Block', psm: '6', hint: 'Best for paragraphs & tight text crops' },
+  { value: 'sparse', label: 'Sparse Text', psm: '11', hint: 'Best for UI screenshots, labels & forms' },
+  { value: 'column', label: 'Single Column', psm: '4', hint: 'Best for receipts, lists & tables' },
+  { value: 'line', label: 'Single Line', psm: '7', hint: 'Best for one-line crops & headlines' },
+];
 
 export const HISTORY_STORAGE_KEY = 'copy-text-ocr:history:v1';
 export const PREFS_STORAGE_KEY = 'copy-text-ocr:prefs:v1';
@@ -69,8 +85,7 @@ export function formatLanguageShort(codes: string[]): string {
 
 export function getComboDirection(codes: string[]): TextDirection {
   if (codes.length === 0) return 'ltr';
-  const hasRtl = codes.some((code) => getLanguageOption(code).dir === 'rtl');
-  return codes.length === 1 && hasRtl ? 'rtl' : hasRtl ? 'rtl' : 'ltr';
+  return getLanguageOption(codes[0]).dir;
 }
 
 export const TESSERACT_STAGE_LABELS: Record<string, string> = {

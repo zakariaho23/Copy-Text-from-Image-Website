@@ -2,6 +2,9 @@ import {
   ACCEPTED_MIME_TYPES,
   MAX_FILE_SIZE_BYTES,
   MAX_OCR_DIMENSION_PX,
+  MAX_UPSCALE_FACTOR,
+  MIN_OCR_SHORT_SIDE_PX,
+  OCR_QUIET_PADDING_PX,
 } from '../config/ocr';
 import type {
   CropRect,
@@ -155,6 +158,9 @@ export async function renderRotatedPreviewUrl(
   const rotatedWidth = quarter ? loaded.height : loaded.width;
   const rotatedHeight = quarter ? loaded.width : loaded.height;
 
+  canvas.width = 0;
+  canvas.height = 0;
+
   return {
     url: URL.createObjectURL(blob),
     width: rotatedWidth,
@@ -164,67 +170,63 @@ export async function renderRotatedPreviewUrl(
 }
 
 /**
- * Produces an OCR-ready image source along with exact pixel dimensions and the
- * normalized crop region applied relative to the rotated image.
+ * Computes optimal scale factor so small screenshots/crops are upscaled for Tesseract LSTM
+ * while huge camera photos are safely bounded within MAX_OCR_DIMENSION_PX.
+ */
+function computeOptimalScale(width: number, height: number): number {
+  const maxDim = Math.max(width, height);
+  const minDim = Math.min(width, height);
+
+  if (maxDim > MAX_OCR_DIMENSION_PX) {
+    return MAX_OCR_DIMENSION_PX / maxDim;
+  }
+
+  // Small screenshots / narrow crops (including wide single-line strips) benefit from 2x–3x upscaling
+  if (minDim < MIN_OCR_SHORT_SIDE_PX && maxDim < MAX_OCR_DIMENSION_PX) {
+    const targetScale = Math.min(
+      MAX_UPSCALE_FACTOR,
+      MIN_OCR_SHORT_SIDE_PX / Math.max(1, minDim),
+      MAX_OCR_DIMENSION_PX / Math.max(1, maxDim),
+    );
+    if (targetScale > 1.15) {
+      return targetScale;
+    }
+  }
+
+  return 1;
+}
+
+/**
+ * Always renders through an offscreen canvas flattened onto white (#FFFFFF):
+ * - Fixes transparent PNGs turning solid black inside Tesseract's Leptonica decoder
+ * - Bakes browser EXIF orientation before sending to Web Worker
+ * - Upscales small images/crops for sharper character recognition
+ * - Adds white quiet-zone padding so edge characters aren't dropped
+ * - Auto-inverts dark-background screenshots (light text on dark background)
+ * - Uses robust histogram percentile contrast stretch + mild sharpening when requested
  */
 export async function prepareImageForOcr(
   loaded: LoadedImage,
   options: PreprocessOptions,
 ): Promise<PreparedImage> {
-  const isQuarterTurn = options.rotation === 90 || options.rotation === 270;
-  const rotatedWidth = isQuarterTurn ? loaded.height : loaded.width;
-  const rotatedHeight = isQuarterTurn ? loaded.width : loaded.height;
-
-  const appliedCrop = options.crop ? clampCropRect(options.crop) : FULL_CROP;
-  const hasCrop =
-    appliedCrop.x > 0.001 ||
-    appliedCrop.y > 0.001 ||
-    appliedCrop.width < 0.999 ||
-    appliedCrop.height < 0.999;
-
-  const needsDownscale =
-    rotatedWidth > MAX_OCR_DIMENSION_PX || rotatedHeight > MAX_OCR_DIMENSION_PX;
-  const needsTransform =
-    options.rotation !== 0 || options.enhanceContrast || needsDownscale || hasCrop;
-
-  if (!needsTransform) {
-    return {
-      source: loaded.file,
-      width: loaded.width,
-      height: loaded.height,
-      appliedCrop: FULL_CROP,
-    };
-  }
-
   const img = await loadHtmlImage(loaded.objectUrl);
+  const isQuarterTurn = options.rotation === 90 || options.rotation === 270;
 
-  // First build the rotated canvas (upscale cap applies to the cropped target for sharpness)
-  const fullScale = needsDownscale
-    ? Math.min(
-        MAX_OCR_DIMENSION_PX / rotatedWidth,
-        MAX_OCR_DIMENSION_PX / rotatedHeight,
-      )
-    : 1;
-
-  // When cropping a small area from a high-res photo, keep full resolution inside the crop!
-  const sourceScale = hasCrop ? 1 : fullScale;
-  const drawW = Math.max(1, Math.round(loaded.width * sourceScale));
-  const drawH = Math.max(1, Math.round(loaded.height * sourceScale));
+  const drawW = Math.max(1, loaded.width);
+  const drawH = Math.max(1, loaded.height);
   const rotCanvasW = isQuarterTurn ? drawH : drawW;
   const rotCanvasH = isQuarterTurn ? drawW : drawH;
 
+  const appliedCrop = options.crop ? clampCropRect(options.crop) : FULL_CROP;
+
+  // Step 1: Rotate & flatten transparency to crisp white on a base canvas
   const rotCanvas = document.createElement('canvas');
   rotCanvas.width = rotCanvasW;
   rotCanvas.height = rotCanvasH;
 
   const rotCtx = rotCanvas.getContext('2d');
   if (!rotCtx) {
-    return {
-      source: loaded.file,
-      width: loaded.width,
-      height: loaded.height,
-      appliedCrop: FULL_CROP,
-    };
+    throw new ImageValidationError('Browser could not initialize an image canvas for OCR.');
   }
 
   rotCtx.fillStyle = '#ffffff';
@@ -235,85 +237,252 @@ export async function prepareImageForOcr(
   rotCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   rotCtx.restore();
 
-  // Extract crop region (and downscale only if cropped output itself exceeds max dimension)
+  // Step 2: Crop rectangle in full-res rotated coordinates
   const sx = Math.round(appliedCrop.x * rotCanvasW);
   const sy = Math.round(appliedCrop.y * rotCanvasH);
   const sw = Math.max(1, Math.min(rotCanvasW - sx, Math.round(appliedCrop.width * rotCanvasW)));
   const sh = Math.max(1, Math.min(rotCanvasH - sy, Math.round(appliedCrop.height * rotCanvasH)));
 
-  const cropNeedsScale = sw > MAX_OCR_DIMENSION_PX || sh > MAX_OCR_DIMENSION_PX;
-  const finalScale = cropNeedsScale
-    ? Math.min(MAX_OCR_DIMENSION_PX / sw, MAX_OCR_DIMENSION_PX / sh)
-    : 1;
-  const outW = Math.max(1, Math.round(sw * finalScale));
-  const outH = Math.max(1, Math.round(sh * finalScale));
+  const scale = computeOptimalScale(sw, sh);
+  const upscaled = scale > 1.05;
+  const innerW = Math.max(1, Math.round(sw * scale));
+  const innerH = Math.max(1, Math.round(sh * scale));
 
+  // Add white quiet-zone padding inside the OCR canvas (subtracted when mapping bboxes back)
+  const pad = OCR_QUIET_PADDING_PX;
+  const outW = innerW + pad * 2;
+  const outH = innerH + pad * 2;
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = innerW;
+  workCanvas.height = innerH;
+
+  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!workCtx) {
+    throw new ImageValidationError('Browser could not allocate OCR processing canvas.');
+  }
+
+  workCtx.imageSmoothingEnabled = true;
+  workCtx.imageSmoothingQuality = 'high';
+  workCtx.fillStyle = '#ffffff';
+  workCtx.fillRect(0, 0, innerW, innerH);
+  workCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, innerW, innerH);
+
+  // Step 3: Analyze luminance for dark-background detection (white text on dark UI/banners)
+  const imageData = workCtx.getImageData(0, 0, innerW, innerH);
+  const detectedDarkBg = isDarkBackgroundImage(imageData.data, innerW, innerH);
+  const shouldInvert = options.invertColors || detectedDarkBg;
+  const autoInverted = detectedDarkBg && !options.invertColors;
+
+  if (options.enhanceContrast || shouldInvert) {
+    processLuminancePixels(imageData.data, options.enhanceContrast, shouldInvert);
+    workCtx.putImageData(imageData, 0, 0);
+
+    if (options.enhanceContrast) {
+      applyMildSharpen(workCtx, innerW, innerH);
+    }
+  }
+
+  // Step 4: Composite into final padded canvas with solid white quiet border
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outW;
   outCanvas.height = outH;
 
-  const outCtx = outCanvas.getContext('2d', {
-    willReadFrequently: options.enhanceContrast,
-  });
+  const outCtx = outCanvas.getContext('2d');
   if (!outCtx) {
-    return {
-      source: rotCanvas,
-      width: rotCanvasW,
-      height: rotCanvasH,
-      appliedCrop: FULL_CROP,
-    };
+    throw new ImageValidationError('Browser could not finalize OCR image canvas.');
   }
 
   outCtx.fillStyle = '#ffffff';
   outCtx.fillRect(0, 0, outW, outH);
-  outCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+  outCtx.drawImage(workCanvas, pad, pad);
 
-  if (options.enhanceContrast) {
-    applyGrayscaleContrastStretch(outCtx, outW, outH);
-  }
+  // Release temporary full-resolution canvases immediately for smoother batch runs
+  rotCanvas.width = 0;
+  rotCanvas.height = 0;
+  workCanvas.width = 0;
+  workCanvas.height = 0;
 
   return {
     source: outCanvas,
     width: outW,
     height: outH,
+    innerWidth: innerW,
+    innerHeight: innerH,
+    paddingPx: pad,
     appliedCrop: {
       x: sx / rotCanvasW,
       y: sy / rotCanvasH,
       width: sw / rotCanvasW,
       height: sh / rotCanvasH,
     },
+    autoInverted,
+    upscaled,
   };
 }
 
-function applyGrayscaleContrastStretch(
-  ctx: CanvasRenderingContext2D,
+/**
+ * Samples the outer border ring and overall histogram median to reliably detect
+ * dark-mode screenshots / white text on dark backgrounds.
+ */
+function isDarkBackgroundImage(
+  data: Uint8ClampedArray,
   width: number,
   height: number,
-): void {
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
+): boolean {
+  if (width < 8 || height < 8) return false;
 
-  let minLum = 255;
-  let maxLum = 0;
+  const borderStepX = Math.max(1, Math.floor(width / 60));
+  const borderStepY = Math.max(1, Math.floor(height / 60));
+  const borderBand = Math.max(2, Math.min(12, Math.floor(Math.min(width, height) * 0.08)));
 
-  for (let i = 0; i < data.length; i += 4) {
-    const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    if (lum < minLum) minLum = lum;
-    if (lum > maxLum) maxLum = lum;
+  let borderSum = 0;
+  let borderDarkCount = 0;
+  let borderCount = 0;
+
+  const sampleBorder = (idx: number) => {
+    const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+    borderSum += lum;
+    if (lum < 110) borderDarkCount++;
+    borderCount++;
+  };
+
+  for (let x = 0; x < width; x += borderStepX) {
+    for (let y = 0; y < borderBand; y += 2) {
+      sampleBorder((y * width + x) * 4);
+      sampleBorder(((height - 1 - y) * width + x) * 4);
+    }
   }
 
-  const range = Math.max(1, maxLum - minLum);
-  const contrastFactor = 1.25;
+  for (let y = 0; y < height; y += borderStepY) {
+    for (let x = 0; x < borderBand; x += 2) {
+      sampleBorder((y * width + x) * 4);
+      sampleBorder((y * width + (width - 1 - x)) * 4);
+    }
+  }
+
+  if (borderCount === 0) return false;
+  const meanBorder = borderSum / borderCount;
+  const darkBorderRatio = borderDarkCount / borderCount;
+  if (meanBorder >= 105 || darkBorderRatio < 0.6) return false;
+
+  // Verify overall image is also dark-dominant (avoid inverting photos with dark borders)
+  let globalSum = 0;
+  let globalCount = 0;
+  const stride = Math.max(1, Math.floor((width * height) / 4000)) * 4;
+  for (let i = 0; i < data.length; i += stride) {
+    globalSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    globalCount++;
+  }
+  const meanGlobal = globalCount > 0 ? globalSum / globalCount : 255;
+
+  return meanGlobal < 120;
+}
+
+/**
+ * Applies optional inversion and histogram percentile-clipped grayscale contrast stretch.
+ * Clipping at 2% / 98% prevents a single black or white outlier pixel from ruining contrast.
+ */
+function processLuminancePixels(
+  data: Uint8ClampedArray,
+  enhanceContrast: boolean,
+  invert: boolean,
+): void {
+  const pixelCount = data.length / 4;
+
+  if (!enhanceContrast && invert) {
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = 255 - data[i];
+      data[i + 1] = 255 - data[i + 1];
+      data[i + 2] = 255 - data[i + 2];
+    }
+    return;
+  }
+
+  const histogram = new Uint32Array(256);
 
   for (let i = 0; i < data.length; i += 4) {
-    const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    const normalized = ((lum - minLum) / range) * 255;
-    const stretched = (normalized - 128) * contrastFactor + 128;
+    let lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    if (invert) lum = 255 - lum;
+    histogram[Math.max(0, Math.min(255, lum))]++;
+  }
+
+  const lowTarget = Math.floor(pixelCount * 0.02);
+  const highTarget = Math.floor(pixelCount * 0.98);
+
+  let cumulative = 0;
+  let pLow = 0;
+  let pHigh = 255;
+
+  for (let bin = 0; bin < 256; bin++) {
+    cumulative += histogram[bin];
+    if (cumulative >= lowTarget) {
+      pLow = bin;
+      break;
+    }
+  }
+
+  cumulative = 0;
+  for (let bin = 0; bin < 256; bin++) {
+    cumulative += histogram[bin];
+    if (cumulative >= highTarget) {
+      pHigh = bin;
+      break;
+    }
+  }
+
+  const range = Math.max(16, pHigh - pLow);
+  const contrastGain = 1.2;
+
+  for (let i = 0; i < data.length; i += 4) {
+    let lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    if (invert) lum = 255 - lum;
+    const normalized = ((lum - pLow) / range) * 255;
+    const stretched = (normalized - 128) * contrastGain + 128;
     const clamped = Math.max(0, Math.min(255, Math.round(stretched)));
     data[i] = clamped;
     data[i + 1] = clamped;
     data[i + 2] = clamped;
   }
+}
 
-  ctx.putImageData(imageData, 0, 0);
+/**
+ * Gentle unsharp-style sharpening kernel for slightly blurry screenshots & phone photos.
+ */
+function applyMildSharpen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): void {
+  if (width * height > 6_000_000) return; // Skip very large canvases to stay snappy
+
+  const src = ctx.getImageData(0, 0, width, height);
+  const out = ctx.createImageData(width, height);
+  const s = src.data;
+  const d = out.data;
+
+  // Copy edges intact
+  d.set(s);
+
+  const amount = 0.45; // Subtle crispness without ringing halos
+  for (let y = 1; y < height - 1; y++) {
+    const rowOffset = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = (rowOffset + x) * 4;
+      const center = s[idx];
+      const neighbors =
+        s[idx - 4] +
+        s[idx + 4] +
+        s[idx - width * 4] +
+        s[idx + width * 4];
+      const sharpened = center + amount * (4 * center - neighbors) * 0.25;
+      const clamped = Math.max(0, Math.min(255, Math.round(sharpened)));
+      d[idx] = clamped;
+      d[idx + 1] = clamped;
+      d[idx + 2] = clamped;
+      d[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(out, 0, 0);
 }

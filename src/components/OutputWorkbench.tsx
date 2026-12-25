@@ -15,8 +15,17 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import { LOW_CONFIDENCE_THRESHOLD, getComboDirection } from '../config/ocr';
-import type { ExportFormat, ExtractionProgress, TextMetrics } from '../types/ocr';
+import {
+  LOW_CONFIDENCE_THRESHOLD,
+  OCR_LAYOUT_MODES,
+  getComboDirection,
+} from '../config/ocr';
+import type {
+  ExportFormat,
+  ExtractionProgress,
+  OcrLayoutMode,
+  TextMetrics,
+} from '../types/ocr';
 import {
   detectTextDirection,
   findAllMatches,
@@ -28,6 +37,8 @@ import { FindReplaceBar } from './FindReplaceBar';
 
 interface OutputWorkbenchProps {
   selectedLanguages: string[];
+  layoutMode: OcrLayoutMode;
+  autoInverted: boolean;
   text: string;
   metrics: TextMetrics;
   hasImage: boolean;
@@ -44,6 +55,7 @@ interface OutputWorkbenchProps {
   findOpen: boolean;
   onToggleFind: (nextOpen: boolean) => void;
   onLanguagesChange: (codes: string[]) => void;
+  onLayoutModeChange: (mode: OcrLayoutMode) => void;
   onTextChange: (nextText: string) => void;
   onApplyBulkEdit: (nextText: string, label: string) => void;
   onUndo: () => void;
@@ -60,6 +72,8 @@ interface OutputWorkbenchProps {
 
 export function OutputWorkbench({
   selectedLanguages,
+  layoutMode,
+  autoInverted,
   text,
   metrics,
   hasImage,
@@ -76,6 +90,7 @@ export function OutputWorkbench({
   findOpen,
   onToggleFind,
   onLanguagesChange,
+  onLayoutModeChange,
   onTextChange,
   onApplyBulkEdit,
   onUndo,
@@ -190,16 +205,27 @@ export function OutputWorkbench({
       className="flex min-h-[420px] flex-col rounded-xl border border-slate-200 bg-white lg:min-h-[600px] dark:border-navy-muted dark:bg-navy-surface"
     >
       {/* Top Action & Multi-Language Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-navy-muted">
-        <div className="flex items-center gap-2.5">
-          <span className="text-sm font-semibold text-navy whitespace-nowrap shrink-0 dark:text-slate-100">
-            Language
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-4 py-2.5 dark:border-navy-muted">
+        <div className="flex flex-wrap items-center gap-2">
           <LanguageMultiSelect
             selectedCodes={selectedLanguages}
             disabled={isRunning}
             onChange={onLanguagesChange}
           />
+          <select
+            aria-label="Page layout mode"
+            value={layoutMode}
+            disabled={isRunning}
+            onChange={(event) => onLayoutModeChange(event.target.value as OcrLayoutMode)}
+            title={OCR_LAYOUT_MODES.find((m) => m.value === layoutMode)?.hint}
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-navy transition-colors duration-150 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600"
+          >
+            {OCR_LAYOUT_MODES.map((mode) => (
+              <option key={mode.value} value={mode.value}>
+                {mode.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -317,10 +343,18 @@ export function OutputWorkbench({
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
           <p className="leading-snug">
-            No readable text was detected. Try rotating the image, cropping closer to text,
-            enabling <span className="font-medium">Contrast</span>, or checking the selected
-            languages.
+            No readable text was detected. Try switching layout to{' '}
+            <span className="font-medium">Sparse Text</span> or{' '}
+            <span className="font-medium">Single Block</span>, rotating, cropping closer to text,
+            or toggling <span className="font-medium">Contrast / Invert</span>.
           </p>
+        </div>
+      )}
+
+      {/* Auto-Invert Notice for Dark-Mode Screenshots */}
+      {autoInverted && hasText && !errorMessage && (
+        <div className="mx-4 mt-3 text-xs text-slate-500 dark:text-slate-400">
+          Dark background detected — auto-inverted to dark-on-white for sharper recognition.
         </div>
       )}
 

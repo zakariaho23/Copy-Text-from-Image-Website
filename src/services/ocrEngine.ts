@@ -1,11 +1,16 @@
 import { createWorker } from 'tesseract.js';
-import type { Block, LoggerMessage, Worker } from 'tesseract.js';
-import { TESSERACT_STAGE_LABELS, normalizeLanguageCodes } from '../config/ocr';
+import type { Block, LoggerMessage, PSM, Worker } from 'tesseract.js';
+import {
+  OCR_LAYOUT_MODES,
+  TESSERACT_STAGE_LABELS,
+  normalizeLanguageCodes,
+} from '../config/ocr';
 import type {
   CropRect,
   ExtractionProgress,
   ExtractionResult,
   LoadedImage,
+  OcrLayoutMode,
   PreprocessOptions,
   WordBox,
 } from '../types/ocr';
@@ -20,13 +25,42 @@ export class OcrCancelledError extends Error {
 
 type ProgressCallback = (progress: ExtractionProgress) => void;
 
+function getPsmForLayoutMode(mode: OcrLayoutMode): PSM {
+  const found = OCR_LAYOUT_MODES.find((item) => item.value === mode);
+  return (found?.psm ?? '3') as PSM;
+}
+
+/**
+ * Removes stray invisible control characters while preserving tabs, newlines,
+ * and Arabic/Persian/CJK joiners (ZWNJ/ZWJ).
+ */
+function sanitizeOcrText(rawText: string): string {
+  return rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    // Strip ASCII control chars except \t (09) and \n (0A) and BOM
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFEFF]/g, '')
+    // Trim trailing spaces on each line
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    // Collapse 3+ blank lines down to 2
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Maps Tesseract word bounding boxes from the padded OCR canvas back into
+ * exact 0..1 coordinates on the displayed rotated source image.
+ */
 function extractNormalizedWords(
   blocks: Block[] | null | undefined,
-  ocrWidth: number,
-  ocrHeight: number,
+  innerWidth: number,
+  innerHeight: number,
+  paddingPx: number,
   appliedCrop: CropRect,
 ): WordBox[] {
-  if (!blocks || blocks.length === 0 || ocrWidth <= 0 || ocrHeight <= 0) {
+  if (!blocks || blocks.length === 0 || innerWidth <= 0 || innerHeight <= 0) {
     return [];
   }
 
@@ -43,22 +77,27 @@ function extractNormalizedWords(
           const text = (word.text ?? '').trim();
           if (!text || !word.bbox) continue;
 
-          const x0 = Math.max(0, Math.min(ocrWidth, word.bbox.x0));
-          const y0 = Math.max(0, Math.min(ocrHeight, word.bbox.y0));
-          const x1 = Math.max(x0, Math.min(ocrWidth, word.bbox.x1));
-          const y1 = Math.max(y0, Math.min(ocrHeight, word.bbox.y1));
+          // Subtract quiet-zone padding and clamp to actual image content box
+          const x0 = Math.max(0, Math.min(innerWidth, word.bbox.x0 - paddingPx));
+          const y0 = Math.max(0, Math.min(innerHeight, word.bbox.y0 - paddingPx));
+          const x1 = Math.max(x0, Math.min(innerWidth, word.bbox.x1 - paddingPx));
+          const y1 = Math.max(y0, Math.min(innerHeight, word.bbox.y1 - paddingPx));
 
-          const relX = x0 / ocrWidth;
-          const relY = y0 / ocrHeight;
-          const relW = (x1 - x0) / ocrWidth;
-          const relH = (y1 - y0) / ocrHeight;
+          const relX = x0 / innerWidth;
+          const relY = y0 / innerHeight;
+          const relW = (x1 - x0) / innerWidth;
+          const relH = (y1 - y0) / innerHeight;
 
           if (relW <= 0.001 || relH <= 0.001) continue;
+
+          const rawConf = typeof word.confidence === 'number' && Number.isFinite(word.confidence)
+            ? word.confidence
+            : 0;
 
           words.push({
             id: `w-${index++}`,
             text,
-            confidence: Math.max(0, Math.min(100, Math.round(word.confidence ?? 0))),
+            confidence: Math.max(0, Math.min(100, Math.round(rawConf))),
             x: appliedCrop.x + relX * appliedCrop.width,
             y: appliedCrop.y + relY * appliedCrop.height,
             width: relW * appliedCrop.width,
@@ -72,9 +111,33 @@ function extractNormalizedWords(
   return words;
 }
 
+function computeReliableConfidence(rawPageConf: unknown, words: WordBox[], text: string): number {
+  if (!text) return 0;
+
+  if (words.length > 0) {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const w of words) {
+      const weight = Math.max(1, w.text.length);
+      weightedSum += w.confidence * weight;
+      totalWeight += weight;
+    }
+    if (totalWeight > 0) {
+      return Math.max(0, Math.min(100, Math.round(weightedSum / totalWeight)));
+    }
+  }
+
+  if (typeof rawPageConf === 'number' && Number.isFinite(rawPageConf) && rawPageConf >= 0) {
+    return Math.max(0, Math.min(100, Math.round(rawPageConf)));
+  }
+
+  return 0;
+}
+
 class OcrEngine {
   private worker: Worker | null = null;
   private workerLang: string | null = null;
+  private terminatingPromise: Promise<void> | null = null;
   private activeJobId = 0;
   private activeProgressHandler: ProgressCallback | null = null;
 
@@ -83,7 +146,9 @@ class OcrEngine {
 
     const rawStatus = (message.status || '').toLowerCase().trim();
     const stageLabel = TESSERACT_STAGE_LABELS[rawStatus] ?? 'Processing image';
-    const rawProgress = typeof message.progress === 'number' ? message.progress : 0;
+    const rawProgress = typeof message.progress === 'number' && Number.isFinite(message.progress)
+      ? message.progress
+      : 0;
     const percent = Math.max(0, Math.min(100, Math.round(rawProgress * 100)));
     const isRecognizing = rawStatus.includes('recognizing');
 
@@ -94,7 +159,20 @@ class OcrEngine {
     });
   };
 
+  private async waitForPendingTermination(): Promise<void> {
+    if (this.terminatingPromise) {
+      await this.terminatingPromise.catch(() => {});
+      this.terminatingPromise = null;
+    }
+  }
+
   private async ensureWorker(langKey: string, jobId: number): Promise<Worker> {
+    await this.waitForPendingTermination();
+
+    if (jobId !== this.activeJobId) {
+      throw new OcrCancelledError();
+    }
+
     if (this.worker && this.workerLang === langKey) {
       return this.worker;
     }
@@ -103,7 +181,8 @@ class OcrEngine {
       const staleWorker = this.worker;
       this.worker = null;
       this.workerLang = null;
-      await staleWorker.terminate().catch(() => {});
+      this.terminatingPromise = staleWorker.terminate().then(() => {}).catch(() => {});
+      await this.waitForPendingTermination();
     }
 
     if (jobId !== this.activeJobId) {
@@ -128,6 +207,7 @@ class OcrEngine {
     image: LoadedImage,
     langCodes: string[],
     preprocess: PreprocessOptions,
+    layoutMode: OcrLayoutMode,
     onProgress: ProgressCallback,
   ): Promise<ExtractionResult> {
     const normalizedCodes = normalizeLanguageCodes(langCodes);
@@ -137,12 +217,9 @@ class OcrEngine {
     this.activeProgressHandler = onProgress;
 
     try {
-      const hasTransform =
-        preprocess.enhanceContrast || preprocess.rotation !== 0 || preprocess.crop !== null;
-
       onProgress({
         status: 'preparing',
-        stageLabel: hasTransform ? 'Preparing image' : 'Loading image',
+        stageLabel: 'Preparing & optimizing image',
         percent: 5,
       });
 
@@ -163,6 +240,17 @@ class OcrEngine {
         throw new OcrCancelledError();
       }
 
+      // Explicitly configure DPI, page segmentation mode, and spacing before every job
+      await worker.setParameters({
+        tessedit_pageseg_mode: getPsmForLayoutMode(layoutMode),
+        user_defined_dpi: '300',
+        preserve_interword_spaces: layoutMode === 'column' || layoutMode === 'sparse' ? '1' : '0',
+      });
+
+      if (jobId !== this.activeJobId) {
+        throw new OcrCancelledError();
+      }
+
       const result = await worker.recognize(
         prepared.source,
         {},
@@ -174,16 +262,18 @@ class OcrEngine {
       }
 
       const durationMs = Math.round(performance.now() - startTime);
-      const cleanedText = (result.data.text ?? '').replace(/\r\n/g, '\n').trim();
-      const confidence = Math.max(
-        0,
-        Math.min(100, Math.round(result.data.confidence ?? 0)),
-      );
+      const cleanedText = sanitizeOcrText(result.data.text ?? '');
       const words = extractNormalizedWords(
         result.data.blocks,
-        prepared.width,
-        prepared.height,
+        prepared.innerWidth,
+        prepared.innerHeight,
+        prepared.paddingPx,
         prepared.appliedCrop,
+      );
+      const confidence = computeReliableConfidence(
+        result.data.confidence,
+        words,
+        cleanedText,
       );
 
       onProgress({
@@ -197,9 +287,11 @@ class OcrEngine {
         confidence,
         durationMs,
         language: langKey,
+        layoutMode,
+        autoInverted: prepared.autoInverted,
         words,
-        ocrWidth: prepared.width,
-        ocrHeight: prepared.height,
+        ocrWidth: prepared.innerWidth,
+        ocrHeight: prepared.innerHeight,
       };
     } catch (error) {
       if (error instanceof OcrCancelledError || jobId !== this.activeJobId) {
@@ -218,7 +310,7 @@ class OcrEngine {
       }
 
       throw new Error(
-        `Text extraction failed (${message}). Try rotating, cropping closer to text, or enabling Enhance Contrast.`,
+        `Text extraction failed (${message}). Try switching Layout Mode, cropping closer to text, or toggling Contrast/Invert.`,
       );
     } finally {
       if (jobId === this.activeJobId) {
@@ -234,7 +326,8 @@ class OcrEngine {
       const activeWorker = this.worker;
       this.worker = null;
       this.workerLang = null;
-      await activeWorker.terminate().catch(() => {});
+      this.terminatingPromise = activeWorker.terminate().then(() => {}).catch(() => {});
+      await this.waitForPendingTermination();
     }
   }
 

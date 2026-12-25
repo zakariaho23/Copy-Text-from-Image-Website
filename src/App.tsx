@@ -13,6 +13,7 @@ import type {
   ExportFormat,
   ExtractionProgress,
   HistoryEntry,
+  OcrLayoutMode,
   RotationDegrees,
   ThemeMode,
 } from './types/ocr';
@@ -60,6 +61,9 @@ export function App() {
   );
   const [defaultEnhanceContrast, setDefaultEnhanceContrast] = useState<boolean>(
     initialPrefs.enhanceContrast ?? false,
+  );
+  const [layoutMode, setLayoutMode] = useState<OcrLayoutMode>(
+    initialPrefs.layoutMode ?? 'auto',
   );
 
   const [items, setItems] = useState<BatchItem[]>([]);
@@ -135,8 +139,9 @@ export function App() {
     savePreferences({
       languages: selectedLanguages,
       enhanceContrast: defaultEnhanceContrast,
+      layoutMode,
     });
-  }, [selectedLanguages, defaultEnhanceContrast]);
+  }, [selectedLanguages, defaultEnhanceContrast, layoutMode]);
 
   // Persist history
   useEffect(() => {
@@ -189,6 +194,7 @@ export function App() {
             image: loaded,
             rotation: 0,
             enhanceContrast: defaultEnhanceContrast,
+            invertColors: false,
             crop: null,
             status: 'idle',
             progress: IDLE_PROGRESS,
@@ -199,6 +205,7 @@ export function App() {
             durationMs: null,
             words: [],
             languageCombo: null,
+            autoInverted: false,
             errorMessage: null,
           });
         } catch (error) {
@@ -316,26 +323,39 @@ export function App() {
     updateItem(activeItem.id, (item) => ({ ...item, enhanceContrast: nextValue }));
   }, [activeItem, updateItem]);
 
+  const handleToggleInvert = useCallback(() => {
+    if (!activeItem) return;
+    updateItem(activeItem.id, (item) => ({
+      ...item,
+      invertColors: !item.invertColors,
+      autoInverted: false,
+    }));
+  }, [activeItem, updateItem]);
+
   const handleCropChange = useCallback(
     (nextCrop: CropRect | null) => {
       if (!activeItem) return;
       updateItem(activeItem.id, (item) => ({
         ...item,
         crop: nextCrop,
+        // Clear stale overlay boxes when changing crop so highlights never misalign
+        words: [],
       }));
+      setShowOverlay(false);
     },
     [activeItem, updateItem],
   );
 
   const runSingleExtraction = useCallback(
-    async (item: BatchItem, langs: string[]): Promise<boolean> => {
+    async (item: BatchItem, langs: string[], mode: OcrLayoutMode): Promise<boolean> => {
       updateItem(item.id, (curr) => ({
         ...curr,
         status: 'running',
         errorMessage: null,
         textBeforeUndo: null,
         undoLabel: null,
-        progress: { status: 'preparing', stageLabel: 'Preparing image', percent: 5 },
+        autoInverted: false,
+        progress: { status: 'preparing', stageLabel: 'Preparing & optimizing image', percent: 5 },
       }));
 
       try {
@@ -345,8 +365,10 @@ export function App() {
           {
             rotation: item.rotation,
             enhanceContrast: item.enhanceContrast,
+            invertColors: item.invertColors,
             crop: item.crop,
           },
+          mode,
           (nextProgress) => {
             updateItem(item.id, (curr) => ({
               ...curr,
@@ -364,6 +386,7 @@ export function App() {
           durationMs: result.durationMs,
           words: result.words,
           languageCombo: result.language,
+          autoInverted: result.autoInverted,
           errorMessage: null,
         }));
 
@@ -415,8 +438,8 @@ export function App() {
     setGlobalError(null);
     setCopyError(null);
     setCropMode(false);
-    await runSingleExtraction(activeItem, selectedLanguages);
-  }, [activeItem, isAnyRunning, runSingleExtraction, selectedLanguages]);
+    await runSingleExtraction(activeItem, selectedLanguages, layoutMode);
+  }, [activeItem, isAnyRunning, layoutMode, runSingleExtraction, selectedLanguages]);
 
   const handleExtractAll = useCallback(async () => {
     if (isAnyRunning || itemsRef.current.length === 0) return;
@@ -446,7 +469,7 @@ export function App() {
         const latest = itemsRef.current.find((i) => i.id === target.id);
         if (!latest) continue;
         setActiveId(latest.id);
-        const keepGoing = await runSingleExtraction(latest, selectedLanguages);
+        const keepGoing = await runSingleExtraction(latest, selectedLanguages, layoutMode);
         if (!keepGoing) break;
       }
     } finally {
@@ -460,7 +483,7 @@ export function App() {
       );
       setIsBatchRunning(false);
     }
-  }, [isAnyRunning, runSingleExtraction, selectedLanguages]);
+  }, [isAnyRunning, layoutMode, runSingleExtraction, selectedLanguages]);
 
   const handleCancel = useCallback(() => {
     batchCancelRef.current = true;
@@ -604,6 +627,7 @@ export function App() {
         words: [],
         confidence: null,
         durationMs: null,
+        autoInverted: false,
         progress: IDLE_PROGRESS,
         status: 'idle',
       }));
@@ -772,6 +796,7 @@ export function App() {
             image={activeItem?.image ?? null}
             rotation={activeItem?.rotation ?? 0}
             enhanceContrast={activeItem?.enhanceContrast ?? defaultEnhanceContrast}
+            invertColors={activeItem?.invertColors ?? false}
             crop={activeItem?.crop ?? null}
             cropMode={cropMode}
             words={displayWords}
@@ -784,6 +809,7 @@ export function App() {
             onRotateLeft={handleRotateLeft}
             onRotateRight={handleRotateRight}
             onToggleContrast={handleToggleContrast}
+            onToggleInvert={handleToggleInvert}
             onCropChange={handleCropChange}
             onToggleCropMode={() => {
               setShowOverlay(false);
@@ -795,6 +821,8 @@ export function App() {
 
           <OutputWorkbench
             selectedLanguages={selectedLanguages}
+            layoutMode={layoutMode}
+            autoInverted={activeItem?.autoInverted ?? false}
             text={displayText}
             metrics={metrics}
             hasImage={Boolean(activeItem)}
@@ -811,6 +839,7 @@ export function App() {
             findOpen={findOpen}
             onToggleFind={setFindOpen}
             onLanguagesChange={setSelectedLanguages}
+            onLayoutModeChange={setLayoutMode}
             onTextChange={handleTextChange}
             onApplyBulkEdit={handleApplyBulkEdit}
             onUndo={handleUndo}

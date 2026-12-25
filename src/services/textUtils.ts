@@ -11,7 +11,11 @@ export function computeTextMetrics(text: string): TextMetrics {
     return { characters: text.length, words: 0, lines: text.split('\n').length };
   }
 
-  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  // Count CJK characters individually and non-CJK tokens by whitespace
+  const cjkChars = trimmed.match(/[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]/g)?.length ?? 0;
+  const nonCjkText = trimmed.replace(/[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]+/g, ' ').trim();
+  const nonCjkWords = nonCjkText ? nonCjkText.split(/\s+/).filter(Boolean).length : 0;
+  const words = cjkChars + nonCjkWords;
   const lines = text.split('\n').length;
 
   return {
@@ -53,7 +57,7 @@ export function cleanOcrLineBreaks(text: string): string {
         merged.push(line);
       } else {
         const prev = merged[merged.length - 1];
-        if (prev.endsWith('-') && !prev.endsWith(' -')) {
+        if (/[a-zA-Z\u00C0-\u024F]-$/.test(prev) && /^[a-z\u00C0-\u024F]/.test(line)) {
           merged[merged.length - 1] = prev.slice(0, -1) + line;
         } else {
           merged[merged.length - 1] = `${prev} ${line}`;

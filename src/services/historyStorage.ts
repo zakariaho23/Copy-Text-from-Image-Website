@@ -51,7 +51,10 @@ export function saveHistory(entries: HistoryEntry[]): void {
 export interface StoredPreferences {
   languages: string[];
   enhanceContrast: boolean;
+  layoutMode: 'auto' | 'block' | 'sparse' | 'line' | 'column';
 }
+
+const VALID_LAYOUT_MODES = new Set(['auto', 'block', 'sparse', 'line', 'column']);
 
 export function loadPreferences(): Partial<StoredPreferences> {
   try {
@@ -69,6 +72,10 @@ export function loadPreferences(): Partial<StoredPreferences> {
 
     if (typeof parsed.enhanceContrast === 'boolean') {
       prefs.enhanceContrast = parsed.enhanceContrast;
+    }
+
+    if (typeof parsed.layoutMode === 'string' && VALID_LAYOUT_MODES.has(parsed.layoutMode)) {
+      prefs.layoutMode = parsed.layoutMode as StoredPreferences['layoutMode'];
     }
     return prefs;
   } catch {
