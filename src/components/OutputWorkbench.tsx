@@ -53,6 +53,7 @@ interface OutputWorkbenchProps {
   undoLabel: string | null;
   completedBatchCount: number;
   findOpen: boolean;
+  jumpRequest: { start: number; end: number; nonce: number } | null;
   onToggleFind: (nextOpen: boolean) => void;
   onLanguagesChange: (codes: string[]) => void;
   onLayoutModeChange: (mode: OcrLayoutMode) => void;
@@ -88,6 +89,7 @@ export function OutputWorkbench({
   undoLabel,
   completedBatchCount,
   findOpen,
+  jumpRequest,
   onToggleFind,
   onLanguagesChange,
   onLayoutModeChange,
@@ -156,6 +158,26 @@ export function OutputWorkbench({
     textarea.focus();
     textarea.setSelectionRange(match.start, match.end);
   };
+
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const clampedStart = Math.max(0, Math.min(text.length, jumpRequest.start));
+    const clampedEnd = Math.max(clampedStart, Math.min(text.length, jumpRequest.end));
+
+    textarea.focus();
+    textarea.setSelectionRange(clampedStart, clampedEnd);
+
+    // Estimate vertical scroll position based on line ratio
+    if (textarea.scrollHeight > textarea.clientHeight && text.length > 0) {
+      const beforeText = text.slice(0, clampedStart);
+      const lineIndex = beforeText.split('\n').length - 1;
+      const totalLines = Math.max(1, text.split('\n').length);
+      const targetTop = (lineIndex / totalLines) * textarea.scrollHeight - textarea.clientHeight / 3;
+      textarea.scrollTop = Math.max(0, targetTop);
+    }
+  }, [jumpRequest, text]);
 
   const handlePrevMatch = () => {
     if (matches.length === 0) return;

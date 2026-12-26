@@ -16,14 +16,20 @@ import type {
   OcrLayoutMode,
   RotationDegrees,
   ThemeMode,
+  WordBox,
 } from './types/ocr';
-import { createLoadedImage, ImageValidationError } from './services/imageProcessor';
+import {
+  createLoadedImage,
+  detectSkewAngle,
+  ImageValidationError,
+} from './services/imageProcessor';
 import { OcrCancelledError, ocrEngine } from './services/ocrEngine';
 import { copyToClipboard } from './services/clipboard';
 import {
   cleanOcrLineBreaks,
   computeTextMetrics,
   downloadExport,
+  findWordRangeInText,
 } from './services/textUtils';
 import type { ExportItemPayload } from './services/textUtils';
 import {
@@ -40,6 +46,9 @@ import { ImageWorkspace } from './components/ImageWorkspace';
 import { OutputWorkbench } from './components/OutputWorkbench';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ShortcutModal } from './components/ShortcutModal';
+import { CameraCaptureModal } from './components/CameraCaptureModal';
+import { UrlImportModal } from './components/UrlImportModal';
+import { OfflineBanner } from './components/OfflineBanner';
 import { Footer } from './components/Footer';
 
 const IDLE_PROGRESS: ExtractionProgress = {
@@ -81,6 +90,13 @@ export function App() {
   const [cropMode, setCropMode] = useState(false);
   const [showOverlay, setShowOverlay] = useState(false);
   const [overlayLowOnly, setOverlayLowOnly] = useState(true);
+  const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{
+    start: number;
+    end: number;
+    nonce: number;
+  } | null>(null);
+  const [isDetectingSkew, setIsDetectingSkew] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
 
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -90,6 +106,8 @@ export function App() {
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [urlOpen, setUrlOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -193,8 +211,11 @@ export function App() {
             id: makeBatchItemId(),
             image: loaded,
             rotation: 0,
+            skewAngle: 0,
             enhanceContrast: defaultEnhanceContrast,
             invertColors: false,
+            brightness: 0,
+            threshold: 0,
             crop: null,
             status: 'idle',
             progress: IDLE_PROGRESS,
@@ -290,6 +311,7 @@ export function App() {
   const handleSelectItem = useCallback((id: string) => {
     setActiveId(id);
     setCropMode(false);
+    setSelectedWordId(null);
     setCopyState('idle');
     setCopyError(null);
   }, []);
@@ -299,9 +321,11 @@ export function App() {
     updateItem(activeItem.id, (item) => ({
       ...item,
       rotation: (((item.rotation - 90) % 360 + 360) % 360) as RotationDegrees,
+      skewAngle: 0,
       crop: null,
       words: [],
     }));
+    setSelectedWordId(null);
     setShowOverlay(false);
   }, [activeItem, updateItem]);
 
@@ -310,10 +334,83 @@ export function App() {
     updateItem(activeItem.id, (item) => ({
       ...item,
       rotation: ((item.rotation + 90) % 360) as RotationDegrees,
+      skewAngle: 0,
       crop: null,
       words: [],
     }));
+    setSelectedWordId(null);
     setShowOverlay(false);
+  }, [activeItem, updateItem]);
+
+  const handleSkewChange = useCallback(
+    (angle: number) => {
+      if (!activeItem) return;
+      const clamped = Math.max(-15, Math.min(15, angle));
+      updateItem(activeItem.id, (item) => ({
+        ...item,
+        skewAngle: clamped,
+        crop: null,
+        words: [],
+      }));
+      setSelectedWordId(null);
+      setShowOverlay(false);
+    },
+    [activeItem, updateItem],
+  );
+
+  const handleAutoDeskew = useCallback(async () => {
+    if (!activeItem || isAnyRunning || isDetectingSkew) return;
+    setIsDetectingSkew(true);
+    setGlobalError(null);
+    try {
+      const detected = await detectSkewAngle(activeItem.image, activeItem.rotation);
+      updateItem(activeItem.id, (item) => ({
+        ...item,
+        skewAngle: detected,
+        crop: detected !== item.skewAngle ? null : item.crop,
+        words: detected !== item.skewAngle ? [] : item.words,
+      }));
+      if (detected !== activeItem.skewAngle) {
+        setSelectedWordId(null);
+        setShowOverlay(false);
+      }
+    } catch {
+      setGlobalError('Could not analyze text tilt on this image.');
+    } finally {
+      setIsDetectingSkew(false);
+    }
+  }, [activeItem, isAnyRunning, isDetectingSkew, updateItem]);
+
+  const handleBrightnessChange = useCallback(
+    (value: number) => {
+      if (!activeItem) return;
+      updateItem(activeItem.id, (item) => ({ ...item, brightness: value }));
+    },
+    [activeItem, updateItem],
+  );
+
+  const handleThresholdChange = useCallback(
+    (value: number) => {
+      if (!activeItem) return;
+      updateItem(activeItem.id, (item) => ({ ...item, threshold: value }));
+    },
+    [activeItem, updateItem],
+  );
+
+  const handleResetAdjustments = useCallback(() => {
+    if (!activeItem) return;
+    updateItem(activeItem.id, (item) => ({
+      ...item,
+      skewAngle: 0,
+      brightness: 0,
+      threshold: 0,
+      crop: Math.abs(item.skewAngle) >= 0.05 ? null : item.crop,
+      words: Math.abs(item.skewAngle) >= 0.05 ? [] : item.words,
+    }));
+    if (Math.abs(activeItem.skewAngle) >= 0.05) {
+      setSelectedWordId(null);
+      setShowOverlay(false);
+    }
   }, [activeItem, updateItem]);
 
   const handleToggleContrast = useCallback(() => {
@@ -341,9 +438,22 @@ export function App() {
         // Clear stale overlay boxes when changing crop so highlights never misalign
         words: [],
       }));
+      setSelectedWordId(null);
       setShowOverlay(false);
     },
     [activeItem, updateItem],
+  );
+
+  const handleWordClick = useCallback(
+    (word: WordBox) => {
+      setSelectedWordId(word.id);
+      if (!activeItem || !activeItem.text) return;
+      const range = findWordRangeInText(activeItem.text, word, activeItem.words);
+      if (range) {
+        setJumpRequest({ start: range.start, end: range.end, nonce: Date.now() });
+      }
+    },
+    [activeItem],
   );
 
   const runSingleExtraction = useCallback(
@@ -364,8 +474,11 @@ export function App() {
           langs,
           {
             rotation: item.rotation,
+            skewAngle: item.skewAngle,
             enhanceContrast: item.enhanceContrast,
             invertColors: item.invertColors,
+            brightness: item.brightness,
+            threshold: item.threshold,
             crop: item.crop,
           },
           mode,
@@ -795,19 +908,31 @@ export function App() {
           <ImageWorkspace
             image={activeItem?.image ?? null}
             rotation={activeItem?.rotation ?? 0}
+            skewAngle={activeItem?.skewAngle ?? 0}
             enhanceContrast={activeItem?.enhanceContrast ?? defaultEnhanceContrast}
             invertColors={activeItem?.invertColors ?? false}
+            brightness={activeItem?.brightness ?? 0}
+            threshold={activeItem?.threshold ?? 0}
             crop={activeItem?.crop ?? null}
             cropMode={cropMode}
             words={displayWords}
+            selectedWordId={selectedWordId}
             showOverlay={showOverlay}
             overlayLowOnly={overlayLowOnly}
             isBusy={isAnyRunning}
+            isDetectingSkew={isDetectingSkew}
             onSelectFiles={(files) => void handleLoadFiles(files)}
             onTriggerUpload={handleTriggerUpload}
+            onOpenCamera={() => setCameraOpen(true)}
+            onOpenUrl={() => setUrlOpen(true)}
             onClearImage={() => activeItem && handleRemoveItem(activeItem.id)}
             onRotateLeft={handleRotateLeft}
             onRotateRight={handleRotateRight}
+            onSkewChange={handleSkewChange}
+            onAutoDeskew={() => void handleAutoDeskew()}
+            onBrightnessChange={handleBrightnessChange}
+            onThresholdChange={handleThresholdChange}
+            onResetAdjustments={handleResetAdjustments}
             onToggleContrast={handleToggleContrast}
             onToggleInvert={handleToggleInvert}
             onCropChange={handleCropChange}
@@ -817,6 +942,7 @@ export function App() {
             }}
             onToggleOverlay={() => setShowOverlay((prev) => !prev)}
             onToggleOverlayFilter={() => setOverlayLowOnly((prev) => !prev)}
+            onWordClick={handleWordClick}
           />
 
           <OutputWorkbench
@@ -837,6 +963,7 @@ export function App() {
             undoLabel={displayUndoLabel}
             completedBatchCount={completedBatchCount}
             findOpen={findOpen}
+            jumpRequest={jumpRequest}
             onToggleFind={setFindOpen}
             onLanguagesChange={setSelectedLanguages}
             onLayoutModeChange={setLayoutMode}
@@ -879,6 +1006,20 @@ export function App() {
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      <CameraCaptureModal
+        isOpen={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(file) => void handleLoadFiles([file])}
+      />
+
+      <UrlImportModal
+        isOpen={urlOpen}
+        onClose={() => setUrlOpen(false)}
+        onImport={(file) => void handleLoadFiles([file])}
+      />
+
+      <OfflineBanner />
 
       <Footer
         onOpenHistory={() => setHistoryOpen(true)}

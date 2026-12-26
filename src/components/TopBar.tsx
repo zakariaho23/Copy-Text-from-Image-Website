@@ -1,5 +1,6 @@
 import { History, Keyboard, Moon, Sun, Upload } from 'lucide-react';
 import type { ThemeMode } from '../types/ocr';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   historyCount: number;
@@ -88,7 +89,8 @@ export function TopBar({
           </button>
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onTriggerUpload}

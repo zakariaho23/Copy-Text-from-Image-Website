@@ -118,6 +118,50 @@ export function replaceAllMatches(
   return { nextText: result, count: matches.length };
 }
 
+/**
+ * Finds the character range inside `text` corresponding to a clicked OCR word box,
+ * respecting duplicate-word occurrence order when multiple identical tokens exist.
+ */
+export function findWordRangeInText(
+  text: string,
+  targetWord: WordBox,
+  allWords: WordBox[],
+): TextMatch | null {
+  const needle = targetWord.text.trim();
+  if (!text || !needle) return null;
+
+  // Count how many earlier word boxes share the same text (case-insensitive)
+  const lowerNeedle = needle.toLowerCase();
+  let occurrenceIndex = 0;
+  for (const w of allWords) {
+    if (w.id === targetWord.id) break;
+    if (w.text.trim().toLowerCase() === lowerNeedle) {
+      occurrenceIndex++;
+    }
+  }
+
+  const exactMatches = findAllMatches(text, needle, true);
+  if (exactMatches.length > 0) {
+    return exactMatches[Math.min(occurrenceIndex, exactMatches.length - 1)];
+  }
+
+  const ciMatches = findAllMatches(text, needle, false);
+  if (ciMatches.length > 0) {
+    return ciMatches[Math.min(occurrenceIndex, ciMatches.length - 1)];
+  }
+
+  // Fallback: strip leading/trailing punctuation if OCR box included punctuation differently
+  const stripped = needle.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  if (stripped && stripped !== needle) {
+    const strippedMatches = findAllMatches(text, stripped, false);
+    if (strippedMatches.length > 0) {
+      return strippedMatches[Math.min(occurrenceIndex, strippedMatches.length - 1)];
+    }
+  }
+
+  return null;
+}
+
 export interface ExportItemPayload {
   fileName: string;
   language: string;

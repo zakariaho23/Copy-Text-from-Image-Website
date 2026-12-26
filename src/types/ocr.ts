@@ -49,8 +49,11 @@ export type OcrLayoutMode = 'auto' | 'block' | 'sparse' | 'line' | 'column';
 
 export interface PreprocessOptions {
   rotation: RotationDegrees;
+  skewAngle: number;
   enhanceContrast: boolean;
   invertColors: boolean;
+  brightness: number; // -50 to +50 (0 = unchanged)
+  threshold: number; // 0 = off, 10..95 = binary cutoff %
   crop: CropRect | null;
 }
 
@@ -96,8 +99,11 @@ export interface BatchItem {
   id: string;
   image: LoadedImage;
   rotation: RotationDegrees;
+  skewAngle: number;
   enhanceContrast: boolean;
   invertColors: boolean;
+  brightness: number;
+  threshold: number;
   crop: CropRect | null;
   status: 'idle' | 'queued' | 'running' | 'success' | 'error';
   progress: ExtractionProgress;

@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
+  Camera,
   Contrast,
   Crop,
   Eye,
   EyeOff,
   ImagePlus,
+  Link2,
+  Loader2,
   Maximize2,
   Minimize2,
   RotateCcw,
   RotateCw,
+  SlidersHorizontal,
   SunMoon,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { LOW_CONFIDENCE_THRESHOLD, MEDIUM_CONFIDENCE_THRESHOLD } from '../config/ocr';
@@ -34,52 +39,79 @@ type DragMode =
 interface ImageWorkspaceProps {
   image: LoadedImage | null;
   rotation: RotationDegrees;
+  skewAngle: number;
   enhanceContrast: boolean;
   invertColors: boolean;
+  brightness: number;
+  threshold: number;
   crop: CropRect | null;
   cropMode: boolean;
   words: WordBox[];
+  selectedWordId: string | null;
   showOverlay: boolean;
   overlayLowOnly: boolean;
   isBusy: boolean;
+  isDetectingSkew: boolean;
   onSelectFiles: (files: File[]) => void;
   onTriggerUpload: () => void;
+  onOpenCamera: () => void;
+  onOpenUrl: () => void;
   onClearImage: () => void;
   onRotateLeft: () => void;
   onRotateRight: () => void;
+  onSkewChange: (angle: number) => void;
+  onAutoDeskew: () => void;
+  onBrightnessChange: (value: number) => void;
+  onThresholdChange: (value: number) => void;
+  onResetAdjustments: () => void;
   onToggleContrast: () => void;
   onToggleInvert: () => void;
   onCropChange: (nextCrop: CropRect | null) => void;
   onToggleCropMode: () => void;
   onToggleOverlay: () => void;
   onToggleOverlayFilter: () => void;
+  onWordClick: (word: WordBox) => void;
 }
 
 export function ImageWorkspace({
   image,
   rotation,
+  skewAngle,
   enhanceContrast,
   invertColors,
+  brightness,
+  threshold,
   crop,
   cropMode,
   words,
+  selectedWordId,
   showOverlay,
   overlayLowOnly,
   isBusy,
+  isDetectingSkew,
   onSelectFiles,
   onTriggerUpload,
+  onOpenCamera,
+  onOpenUrl,
   onClearImage,
   onRotateLeft,
   onRotateRight,
+  onSkewChange,
+  onAutoDeskew,
+  onBrightnessChange,
+  onThresholdChange,
+  onResetAdjustments,
   onToggleContrast,
   onToggleInvert,
   onCropChange,
   onToggleCropMode,
   onToggleOverlay,
   onToggleOverlayFilter,
+  onWordClick,
 }: ImageWorkspaceProps) {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
   const [preview, setPreview] = useState<{
     url: string;
     width: number;
@@ -90,7 +122,7 @@ export function ImageWorkspace({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  // Render an actually-rotated preview URL so crop and SVG word boxes align without CSS matrix drift
+  // Render an actually-rotated & deskewed preview URL so crop and word boxes align without CSS matrix drift
   useEffect(() => {
     if (!image) {
       setPreview(null);
@@ -100,7 +132,7 @@ export function ImageWorkspace({
     let cancelled = false;
     let generatedUrl: string | null = null;
 
-    if (rotation === 0) {
+    if (rotation === 0 && Math.abs(skewAngle) < 0.05) {
       setPreview({
         url: image.objectUrl,
         width: image.width,
@@ -109,7 +141,7 @@ export function ImageWorkspace({
       return;
     }
 
-    void renderRotatedPreviewUrl(image, rotation).then((result) => {
+    void renderRotatedPreviewUrl(image, rotation, skewAngle).then((result) => {
       if (cancelled) {
         if (result.isGenerated) URL.revokeObjectURL(result.url);
         return;
@@ -130,7 +162,7 @@ export function ImageWorkspace({
         URL.revokeObjectURL(generatedUrl);
       }
     };
-  }, [image, rotation]);
+  }, [image, rotation, skewAngle]);
 
   useEffect(() => {
     setHoveredWord(null);
@@ -284,6 +316,11 @@ export function ImageWorkspace({
         }
       : null;
 
+  const hasAdjustments = Math.abs(skewAngle) >= 0.05 || brightness !== 0 || threshold > 0;
+  const thresholdSlope = 40;
+  const thresholdIntercept = -((threshold / 100) * thresholdSlope) + 0.5;
+  const cssBrightness = 1 + brightness / 100;
+
   return (
     <section
       aria-label="Source image"
@@ -321,7 +358,27 @@ export function ImageWorkspace({
         </div>
 
         {image && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCamera}
+              disabled={isBusy}
+              aria-label="Scan with camera"
+              title="Scan with camera"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenUrl}
+              disabled={isBusy}
+              aria-label="Load image from URL"
+              title="Load from URL"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={onTriggerUpload}
@@ -329,7 +386,7 @@ export function ImageWorkspace({
               className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100 hover:text-navy disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Add / Replace</span>
+              <span className="hidden sm:inline">Add / Replace</span>
             </button>
             <button
               type="button"
@@ -347,13 +404,30 @@ export function ImageWorkspace({
         )}
       </div>
 
+      {/* Hidden SVG filter for instant, pixel-accurate live threshold preview */}
+      <svg className="sr-only" aria-hidden="true" width="0" height="0">
+        <defs>
+          <filter id="copytext-threshold-filter" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0 0 0 1 0"
+            />
+            <feComponentTransfer>
+              <feFuncR type="linear" slope={thresholdSlope} intercept={thresholdIntercept} />
+              <feFuncG type="linear" slope={thresholdSlope} intercept={thresholdIntercept} />
+              <feFuncB type="linear" slope={thresholdSlope} intercept={thresholdIntercept} />
+            </feComponentTransfer>
+          </filter>
+        </defs>
+      </svg>
+
       {/* Main Canvas Area */}
       {!image || !preview ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <button
             type="button"
             onClick={onTriggerUpload}
-            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 transition-colors duration-150 ${
+            className={`group flex w-full max-w-md flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 transition-colors duration-150 ${
               isDraggingFile
                 ? 'border-brand bg-brand-soft dark:border-brand-bright dark:bg-orange-950/30'
                 : 'border-slate-300 bg-[#F6F7FA] hover:border-brand/70 hover:bg-brand-soft/40 dark:border-navy-muted dark:bg-slate-800/40 dark:hover:border-brand dark:hover:bg-orange-950/20'
@@ -371,10 +445,29 @@ export function ImageWorkspace({
                 Ctrl+V
               </kbd>
             </p>
-            <p className="mt-5 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+            <p className="mt-4 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
               PNG · JPG · WebP · BMP · GIF · Max 25 MB each
             </p>
           </button>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenCamera}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-navy transition-colors duration-150 hover:border-brand hover:bg-brand-soft hover:text-brand dark:border-navy-muted dark:bg-slate-800 dark:text-slate-100 dark:hover:border-brand-bright"
+            >
+              <Camera className="h-3.5 w-3.5 text-brand dark:text-brand-bright" aria-hidden="true" />
+              <span>Scan with Camera</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenUrl}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-navy transition-colors duration-150 hover:border-brand hover:bg-brand-soft hover:text-brand dark:border-navy-muted dark:bg-slate-800 dark:text-slate-100 dark:hover:border-brand-bright"
+            >
+              <Link2 className="h-3.5 w-3.5 text-brand dark:text-brand-bright" aria-hidden="true" />
+              <span>Paste Image URL</span>
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -495,14 +588,16 @@ export function ImageWorkspace({
                   filter:
                     [
                       invertColors ? 'invert(100%)' : '',
-                      enhanceContrast ? 'grayscale(100%) contrast(1.28)' : '',
+                      brightness !== 0 ? `brightness(${cssBrightness.toFixed(2)})` : '',
+                      enhanceContrast ? 'grayscale(100%) contrast(1.25)' : '',
+                      threshold > 0 ? 'url(#copytext-threshold-filter)' : '',
                     ]
                       .filter(Boolean)
                       .join(' ') || 'none',
                 }}
               />
 
-              {/* Word Confidence Overlay Boxes */}
+              {/* Word Confidence Overlay Boxes (Click to jump to word in editor) */}
               {!cropMode && showOverlay && visibleWords.length > 0 && (
                 <div className="pointer-events-none absolute inset-0">
                   {visibleWords.map((word) => {
@@ -510,24 +605,30 @@ export function ImageWorkspace({
                     const isMedium =
                       word.confidence >= LOW_CONFIDENCE_THRESHOLD &&
                       word.confidence < MEDIUM_CONFIDENCE_THRESHOLD;
+                    const isSelected = selectedWordId === word.id;
 
-                    const boxStyle = isLow
-                      ? 'border-red-500 bg-red-500/20 hover:bg-red-500/35'
-                      : isMedium
-                        ? 'border-amber-500 bg-amber-500/18 hover:bg-amber-500/30'
-                        : 'border-emerald-500/70 bg-emerald-500/10 hover:bg-emerald-500/25';
+                    const boxStyle = isSelected
+                      ? 'border-brand bg-brand/25 ring-2 ring-brand ring-offset-1 z-10'
+                      : isLow
+                        ? 'border-red-500 bg-red-500/20 hover:bg-red-500/35'
+                        : isMedium
+                          ? 'border-amber-500 bg-amber-500/18 hover:bg-amber-500/30'
+                          : 'border-emerald-500/70 bg-emerald-500/10 hover:bg-emerald-500/25';
 
                     return (
-                      <div
+                      <button
                         key={word.id}
-                        role="img"
-                        aria-label={`${word.text}: ${word.confidence}% confidence`}
+                        type="button"
+                        aria-label={`${word.text}: ${word.confidence}% confidence. Click to jump in text.`}
                         onMouseEnter={() => setHoveredWord(word)}
                         onMouseLeave={() =>
                           setHoveredWord((curr) => (curr?.id === word.id ? null : curr))
                         }
-                        onClick={() => setHoveredWord(word)}
-                        className={`pointer-events-auto absolute cursor-help rounded-[2px] border transition-colors duration-100 ${boxStyle}`}
+                        onClick={() => {
+                          setHoveredWord(word);
+                          onWordClick(word);
+                        }}
+                        className={`pointer-events-auto absolute cursor-pointer rounded-[2px] border transition-colors duration-100 focus:outline-none focus:ring-2 focus:ring-brand ${boxStyle}`}
                         style={{
                           left: `${word.x * 100}%`,
                           top: `${word.y * 100}%`,
@@ -608,7 +709,13 @@ export function ImageWorkspace({
                         : 'text-emerald-700 dark:text-emerald-400'
                   }`}
                 >
-                  {hoveredWord.confidence}% confidence
+                  {hoveredWord.confidence}%
+                </span>
+                <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  Click to jump
                 </span>
               </div>
             )}
@@ -632,6 +739,126 @@ export function ImageWorkspace({
             </span>
           </div>
 
+          {/* Collapsible Photo Adjustments Panel (Deskew, Brightness, Threshold) */}
+          {adjustOpen && (
+            <div className="border-t border-slate-200 bg-[#F6F7FA] px-4 py-3 text-xs dark:border-navy-muted dark:bg-navy-deep/70">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {/* Straighten / Deskew */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="deskew-slider"
+                      className="font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      Straighten
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {skewAngle > 0 ? `+${skewAngle.toFixed(1)}` : skewAngle.toFixed(1)}°
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isBusy || isDetectingSkew}
+                        onClick={onAutoDeskew}
+                        title="Automatically detect and straighten tilted text lines"
+                        className="inline-flex h-6 items-center gap-1 rounded border border-brand-border bg-white px-2 text-[11px] font-medium text-brand transition-colors hover:bg-brand-soft disabled:opacity-45 dark:border-brand/50 dark:bg-slate-800 dark:text-orange-300"
+                      >
+                        {isDetectingSkew ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Wand2 className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>Auto</span>
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    id="deskew-slider"
+                    type="range"
+                    min={-15}
+                    max={15}
+                    step={0.5}
+                    value={skewAngle}
+                    disabled={isBusy || isDetectingSkew}
+                    onChange={(e) => onSkewChange(Number(e.target.value))}
+                    className="h-1.5 w-full cursor-pointer accent-brand"
+                  />
+                </div>
+
+                {/* Brightness */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="brightness-slider"
+                      className="font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      Brightness
+                    </label>
+                    <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {brightness > 0 ? `+${brightness}` : brightness}
+                    </span>
+                  </div>
+                  <input
+                    id="brightness-slider"
+                    type="range"
+                    min={-50}
+                    max={50}
+                    step={1}
+                    value={brightness}
+                    disabled={isBusy}
+                    onChange={(e) => onBrightnessChange(Number(e.target.value))}
+                    className="h-1.5 w-full cursor-pointer accent-brand"
+                  />
+                </div>
+
+                {/* Threshold / Binarize */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="threshold-slider"
+                      className="font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      Threshold
+                    </label>
+                    <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {threshold === 0 ? 'Off' : `${threshold}%`}
+                    </span>
+                  </div>
+                  <input
+                    id="threshold-slider"
+                    type="range"
+                    min={0}
+                    max={95}
+                    step={1}
+                    value={threshold}
+                    disabled={isBusy}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onThresholdChange(val > 0 && val < 10 ? 10 : val);
+                    }}
+                    className="h-1.5 w-full cursor-pointer accent-brand"
+                  />
+                </div>
+              </div>
+
+              {hasAdjustments && (
+                <div className="mt-2.5 flex items-center justify-between border-t border-slate-200/80 pt-2 dark:border-navy-muted">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Re-run Extract Text to apply these adjustments to OCR output.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={onResetAdjustments}
+                    className="font-medium text-slate-600 hover:text-brand disabled:opacity-45 dark:text-slate-300 dark:hover:text-brand-bright"
+                  >
+                    Reset all
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Pre-OCR & Review Controls Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-2.5 dark:border-navy-muted">
             <div className="flex flex-wrap items-center gap-1">
@@ -643,7 +870,7 @@ export function ImageWorkspace({
                 className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                <span>Rotate L</span>
+                <span className="hidden sm:inline">Rotate L</span>
               </button>
               <button
                 type="button"
@@ -653,7 +880,7 @@ export function ImageWorkspace({
                 className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <RotateCw className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                <span>Rotate R</span>
+                <span className="hidden sm:inline">Rotate R</span>
               </button>
 
               <button
@@ -681,6 +908,22 @@ export function ImageWorkspace({
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setAdjustOpen((prev) => !prev)}
+                disabled={isBusy}
+                aria-expanded={adjustOpen}
+                title="Straighten tilt, adjust brightness, or apply black-and-white threshold"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                  adjustOpen || hasAdjustments
+                    ? 'border-brand-border bg-brand-soft text-brand dark:border-brand/50 dark:bg-orange-950/50 dark:text-orange-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-navy-muted dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Adjust</span>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -701,7 +944,7 @@ export function ImageWorkspace({
                   ) : (
                     <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  <span>Overlays</span>
+                  <span className="hidden sm:inline">Overlays</span>
                 </button>
               )}
 
@@ -719,7 +962,7 @@ export function ImageWorkspace({
                 }`}
               >
                 <Contrast className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Contrast</span>
+                <span className="hidden md:inline">Contrast</span>
               </button>
 
               <button
@@ -736,7 +979,7 @@ export function ImageWorkspace({
                 }`}
               >
                 <SunMoon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Invert</span>
+                <span className="hidden md:inline">Invert</span>
               </button>
 
               <button
